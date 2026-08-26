@@ -17,4 +17,16 @@ export const api = {
     const q = params.toString()
     return get<Summary>(`/api/summary${q ? `?${q}` : ''}`)
   },
+  moveTask: async (id: number, groupName: string): Promise<void> => {
+    const res = await fetch(`/api/tasks/${id}/group`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group_name: groupName }),
+    })
+    if (!res.ok) throw new Error(`move failed: ${res.status} ${res.statusText}`)
+  },
+  taskDone: async (id: number): Promise<void> => {
+    const res = await fetch(`/api/tasks/${id}/done`, { method: 'POST' })
+    if (!res.ok) throw new Error(`complete failed: ${res.status} ${res.statusText}`)
+  },
 }

@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 interface PollResult<T> {
   data: T | null
   error: string | null
   /** Date.now() at which `data` was fetched */
   fetchedAt: number | null
+  /** Triggers an immediate refetch (does not reset the interval). */
+  refresh: () => void
 }
 
 /**
- * Polls `url` every `intervalMs` with a non-overlapping setTimeout chain.
- * Never throws; failures surface via `error` while the last good `data`
- * stays available.
+ * Polls via `fetcher` every `intervalMs` with a non-overlapping setTimeout
+ * chain. Never throws; failures surface via `error` while the last good
+ * `data` stays available.
  */
 export function usePolling<T>(
   fetcher: () => Promise<T>,
@@ -21,34 +23,48 @@ export function usePolling<T>(
   const [fetchedAt, setFetchedAt] = useState<number | null>(null)
 
   const tickRef = useRef(0)
+  const wakeRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     let alive = true
     let timer: ReturnType<typeof setTimeout>
     const myTick = ++tickRef.current
 
-    async function run() {
+    const run = () => {
       if (!alive || tickRef.current !== myTick) return
-      try {
-        const result = await fetcher()
-        if (!alive || tickRef.current !== myTick) return
-        setData(result)
-        setError(null)
-        setFetchedAt(Date.now())
-      } catch (e) {
-        if (!alive || tickRef.current !== myTick) return
-        setError(e instanceof Error ? e.message : String(e))
-      }
-      timer = setTimeout(run, intervalMs)
+      fetcher()
+        .then((result) => {
+          if (!alive || tickRef.current !== myTick) return
+          setData(result)
+          setError(null)
+          setFetchedAt(Date.now())
+        })
+        .catch((e: unknown) => {
+          if (!alive || tickRef.current !== myTick) return
+          setError(e instanceof Error ? e.message : String(e))
+        })
+        .finally(() => {
+          timer = setTimeout(run, intervalMs)
+        })
+    }
+
+    wakeRef.current = () => {
+      clearTimeout(timer)
+      run()
     }
 
     run()
     return () => {
       alive = false
       clearTimeout(timer)
+      wakeRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [intervalMs, tickRef])
+  }, [intervalMs])
 
-  return { data, error, fetchedAt }
+  const refresh = useCallback(() => {
+    wakeRef.current?.()
+  }, [])
+
+  return { data, error, fetchedAt, refresh }
 }

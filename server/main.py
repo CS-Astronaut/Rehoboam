@@ -26,6 +26,7 @@ from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
+from pydantic import BaseModel
 
 _HERE = Path(__file__).resolve()
 
@@ -265,6 +266,53 @@ def index() -> HTMLResponse:
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon() -> Response:
     return Response(content=_FAVICON_SVG, media_type="image/svg+xml")
+
+
+# ---------------------------------------------------------------------------
+# mutations (the only writes the dashboard performs — same helpers as the TUI)
+# ---------------------------------------------------------------------------
+
+
+class GroupMove(BaseModel):
+    group_name: str
+
+
+def _push_widget_snapshot() -> None:
+    """Best-effort instant refresh of the HAL-Octopus snapshot after a move."""
+    try:
+        from rehoboam_exporter import publish_snapshot
+
+        publish_snapshot()
+    except Exception:
+        pass
+
+
+def _require_task(conn: sqlite3.Connection, task_id: int) -> None:
+    if conn.execute(
+        "SELECT 1 FROM tasks WHERE id = ?", (task_id,)
+    ).fetchone() is None:
+        raise HTTPException(status_code=404, detail=f"task {task_id} not found")
+
+
+@app.post("/api/tasks/{task_id}/group")
+def move_task(task_id: int, body: GroupMove) -> dict:
+    name = body.group_name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="group_name must not be empty")
+    with rehoboam_db.get_db_connection() as conn:
+        _require_task(conn, task_id)
+    rehoboam_db.move_task(task_id, name)
+    _push_widget_snapshot()
+    return {"ok": True, "task_id": task_id, "group": name}
+
+
+@app.post("/api/tasks/{task_id}/done")
+def complete_task(task_id: int) -> dict:
+    with rehoboam_db.get_db_connection() as conn:
+        _require_task(conn, task_id)
+    rehoboam_db.mark_task_done(task_id)
+    _push_widget_snapshot()
+    return {"ok": True, "task_id": task_id}
 
 
 @app.get("/api/live")

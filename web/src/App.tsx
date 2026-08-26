@@ -54,7 +54,7 @@ export default function App() {
         <HistoryChart history={history.data?.history ?? null} />
         <Heatmap history={history.data?.history ?? null} />
         <div className="lg:col-span-2">
-          <BoardView board={board.data} />
+          <BoardView board={board.data} refreshBoard={board.refresh} />
         </div>
         <div className="lg:col-span-2">
           <TaskTable board={board.data} summary={summary.data} />
