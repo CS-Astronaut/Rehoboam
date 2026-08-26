@@ -80,9 +80,10 @@ export function BoardView({ board, refreshBoard }: Props) {
     if (!board) return []
     return board.tasks
       .filter((t) => t.is_done && !overrides.has(t.id))
+      // completion time = updated_at (mark_task_done bumps it), newest first
       .sort(
         (a, b) =>
-          b.created_at.localeCompare(a.created_at) || b.id - a.id,
+          b.updated_at.localeCompare(a.updated_at) || b.id - a.id,
       )
   }, [board, overrides])
 
