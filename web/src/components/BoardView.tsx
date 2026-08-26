@@ -218,7 +218,7 @@ export function BoardView({ board, refreshBoard }: Props) {
         ))}
 
         {/* done column — completes on drop; its cards don't drag */}
-        {doneGroupId !== null && (
+        {doneGroupId !== null && isVisible(doneGroupId) && (
           <Column
             group={allGroups.find((g) => g.id === doneGroupId)!}
             tasks={doneTasks}
