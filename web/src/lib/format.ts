@@ -45,3 +45,39 @@ export function formatDateTime(sqliteTs: string): string {
   if (Number.isNaN(d.getTime())) return sqliteTs
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
+
+/** SQLite 'YYYY-MM-DD HH:MM:SS' (UTC) → local clock time 'HH:MM'. */
+export function formatTime(sqliteTs: string): string {
+  const d = new Date(sqliteTs.replace(' ', 'T') + 'Z')
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+}
+
+/** Local calendar date key 'YYYY-MM-DD' for a SQLite timestamp. */
+export function dayKeyOf(sqliteTs: string): string {
+  const d = new Date(sqliteTs.replace(' ', 'T') + 'Z')
+  if (Number.isNaN(d.getTime())) return sqliteTs.slice(0, 10)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+/** 'Today' / 'Yesterday' / locale date for a local 'YYYY-MM-DD' key. */
+export function dayLabel(key: string): string {
+  const today = new Date()
+  const mk = (offsetDays: number) => {
+    const d = new Date(today)
+    d.setDate(d.getDate() - offsetDays)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  if (key === mk(0)) return 'Today'
+  if (key === mk(1)) return 'Yesterday'
+  const d = new Date(key + 'T00:00:00')
+  if (Number.isNaN(d.getTime())) return key
+  return d.toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  })
+}

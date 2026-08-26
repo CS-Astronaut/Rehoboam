@@ -1,8 +1,8 @@
 import { api } from './api'
 import { BoardView } from './components/BoardView'
+import { CompletedTimeline } from './components/CompletedTimeline'
 import { Heatmap } from './components/Heatmap'
 import { HistoryChart } from './components/HistoryChart'
-import { TaskTable } from './components/TaskTable'
 import { TodayPanel } from './components/TodayPanel'
 import { TrackingCard } from './components/TrackingCard'
 import { usePolling } from './hooks/usePolling'
@@ -15,7 +15,6 @@ export default function App() {
   const live = usePolling(api.live, LIVE_MS)
   const board = usePolling(api.board, SLOW_MS)
   const history = usePolling(() => api.history(180), 60000)
-  const summary = usePolling(() => api.summary(), SLOW_MS)
 
   const connected = live.error === null
   const activeTask = live.data?.tasks.find((t) => t.is_active)
@@ -57,7 +56,7 @@ export default function App() {
           <BoardView board={board.data} refreshBoard={board.refresh} />
         </div>
         <div className="lg:col-span-2">
-          <TaskTable board={board.data} summary={summary.data} />
+          <CompletedTimeline board={board.data} />
         </div>
       </main>
     </div>
