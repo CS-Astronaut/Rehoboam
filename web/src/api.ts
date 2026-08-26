@@ -1,4 +1,4 @@
-import type { Board, History, LiveState, Summary } from './types'
+import type { Board, DayDetail, History, LiveState, Summary } from './types'
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path)
@@ -10,6 +10,7 @@ export const api = {
   live: () => get<LiveState>('/api/live'),
   board: () => get<Board>('/api/board'),
   history: (days: number) => get<History>(`/api/history?days=${days}`),
+  day: (date: string) => get<DayDetail>(`/api/day?date=${date}`),
   summary: (from?: string, to?: string) => {
     const params = new URLSearchParams()
     if (from) params.set('from', from)

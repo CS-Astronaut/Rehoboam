@@ -11,12 +11,14 @@ interface PollResult<T> {
 
 /**
  * Polls via `fetcher` every `intervalMs` with a non-overlapping setTimeout
- * chain. Never throws; failures surface via `error` while the last good
- * `data` stays available.
+ * chain. `deps` works like a useEffect dependency list: changing values
+ * restart the cycle and fetch immediately. Never throws; failures surface
+ * via `error` while the last good `data` stays available.
  */
 export function usePolling<T>(
   fetcher: () => Promise<T>,
   intervalMs: number,
+  deps: unknown[] = [],
 ): PollResult<T> {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -60,7 +62,7 @@ export function usePolling<T>(
       wakeRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [intervalMs])
+  }, [intervalMs, ...deps])
 
   const refresh = useCallback(() => {
     wakeRef.current?.()

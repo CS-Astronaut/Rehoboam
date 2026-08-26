@@ -65,3 +65,26 @@ export interface Summary {
   unmatched_seconds: number
   tasks: SummaryTask[]
 }
+
+export interface DayTrackedTask {
+  task_id: number
+  description: string
+  group_name: string
+  seconds: number
+}
+
+export interface DayCompletedTask {
+  id: number
+  description: string
+  group_name: string
+  updated_at: string
+  total_seconds: number
+}
+
+export interface DayDetail {
+  date: string
+  total_seconds: number
+  tracked: DayTrackedTask[]
+  completed: DayCompletedTask[]
+  unmatched_seconds: number
+}

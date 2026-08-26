@@ -1,6 +1,6 @@
 import { api } from './api'
 import { BoardView } from './components/BoardView'
-import { CompletedTimeline } from './components/CompletedTimeline'
+import { DayTimeline } from './components/DayTimeline'
 import { Heatmap } from './components/Heatmap'
 import { HistoryChart } from './components/HistoryChart'
 import { TodayPanel } from './components/TodayPanel'
@@ -56,7 +56,7 @@ export default function App() {
           <BoardView board={board.data} refreshBoard={board.refresh} />
         </div>
         <div className="lg:col-span-2">
-          <CompletedTimeline board={board.data} />
+          <DayTimeline />
         </div>
       </main>
     </div>

@@ -20,7 +20,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -313,6 +313,89 @@ def complete_task(task_id: int) -> dict:
     rehoboam_db.mark_task_done(task_id)
     _push_widget_snapshot()
     return {"ok": True, "task_id": task_id}
+
+
+@app.get("/api/day")
+def get_day(date: date = Query(...)) -> dict:
+    """Everything that happened on one local calendar day.
+
+    - tracked: per-task seconds from time_entries (start is stored local)
+    - completed: tasks whose UTC updated_at falls on this day in local time
+    """
+    day_str = date.isoformat()
+
+    durations = rehoboam_db.get_durations_for_date(day_str)
+    with _db() as conn:
+        task_rows = conn.execute(
+            "SELECT t.id, t.description, g.name AS group_name "
+            "FROM tasks t JOIN groups g ON g.id = t.group_id"
+        ).fetchall()
+        completed_rows = conn.execute(
+            """
+            SELECT t.id, t.description, t.group_id, t.updated_at,
+                   COALESCE(SUM(e.duration_seconds), 0) AS total_seconds
+            FROM tasks t
+            LEFT JOIN time_entries e ON e.task_id = t.id
+            WHERE t.is_done = 1
+            GROUP BY t.id
+            ORDER BY t.updated_at DESC
+            """
+        ).fetchall()
+        unmatched = conn.execute(
+            "SELECT COALESCE(SUM(duration_seconds), 0) AS total "
+            "FROM time_entries WHERE task_id IS NULL AND date(start) = ?",
+            (day_str,),
+        ).fetchone()["total"]
+
+    info_by_id = {r["id"]: r for r in task_rows}
+    name_by_group = {
+        r["id"]: r["name"]
+        for r in conn.execute("SELECT id, name FROM groups").fetchall()
+    }
+
+    tracked = []
+    for tid, secs in sorted(durations.items(), key=lambda kv: kv[1], reverse=True):
+        info = info_by_id.get(tid)
+        if info is None:
+            continue
+        tracked.append(
+            {
+                "task_id": tid,
+                "description": info["description"],
+                "group_name": info["group_name"],
+                "seconds": int(secs),
+            }
+        )
+
+    completed = []
+    for r in completed_rows:
+        try:
+            local_dt = (
+                datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S")
+                .replace(tzinfo=timezone.utc)
+                .astimezone()
+            )
+        except ValueError:
+            continue
+        if local_dt.date() != date:
+            continue
+        completed.append(
+            {
+                "id": r["id"],
+                "description": r["description"],
+                "group_name": name_by_group.get(r["group_id"], "?"),
+                "updated_at": r["updated_at"],
+                "total_seconds": int(r["total_seconds"]),
+            }
+        )
+
+    return {
+        "date": day_str,
+        "total_seconds": sum(durations.values()) + int(unmatched),
+        "tracked": tracked,
+        "completed": completed,
+        "unmatched_seconds": int(unmatched),
+    }
 
 
 @app.get("/api/live")
