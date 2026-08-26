@@ -5,6 +5,9 @@ import { Card } from './TrackingCard'
 
 const WEEKS = 18
 
+/** First weekday of a heatmap column — Saturday (JS getDay(): Sun=0 … Sat=6). */
+const WEEK_START = 6
+
 // Tokyo Night heat ramp
 const LEVELS = ['#1f2335', '#283457', '#3b4261', '#4159a8', '#7aa2f7']
 
@@ -20,10 +23,10 @@ function levelFor(seconds: number, max: number): number {
 export function Heatmap({ history }: { history: HistoryPoint[] | null }) {
   const grid = useMemo(() => {
     if (!history) return null
-    // pad to whole weeks (columns start on Monday), newest day last
+    // pad to whole weeks (columns start on Saturday), newest day last
     const cells = history.slice(-WEEKS * 7)
     const first = new Date(cells[0].date + 'T00:00:00')
-    const leadPad = (first.getDay() + 6) % 7 // Monday = 0
+    const leadPad = (first.getDay() - WEEK_START + 7) % 7
     const padded: (HistoryPoint | null)[] = [
       ...Array.from({ length: leadPad }, () => null),
       ...cells,
