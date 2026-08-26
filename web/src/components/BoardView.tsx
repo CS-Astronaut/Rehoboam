@@ -69,13 +69,21 @@ export function BoardView({ board, refreshBoard }: Props) {
         group: g,
         tasks: open
           .filter((t) => effectiveGroup(t) === g.id)
-          .sort((a, b) => a.position - b.position || a.id - b.id),
+          .sort(
+            (a, b) =>
+              b.created_at.localeCompare(a.created_at) || b.id - a.id,
+          ),
       }))
   }, [board, allGroups, isVisible, effectiveGroup])
 
   const doneTasks = useMemo(() => {
     if (!board) return []
-    return board.tasks.filter((t) => t.is_done && !overrides.has(t.id))
+    return board.tasks
+      .filter((t) => t.is_done && !overrides.has(t.id))
+      .sort(
+        (a, b) =>
+          b.created_at.localeCompare(a.created_at) || b.id - a.id,
+      )
   }, [board, overrides])
 
   const handleDrop = useCallback(
