@@ -97,9 +97,17 @@ export function TrackingCard({ live, error, fetchedAt }: Props) {
   )
 }
 
-export function Card({ children }: { children: React.ReactNode }) {
+export function Card({
+  children,
+  className = '',
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
   return (
-    <section className="rounded-xl border border-line bg-panel p-5 shadow-lg">
+    <section
+      className={`rounded-xl border border-line bg-panel p-5 shadow-lg ${className}`}
+    >
       {children}
     </section>
   )

@@ -44,7 +44,7 @@ export function DayTimeline() {
   const detail: DayDetail | null = day.data
 
   return (
-    <Card>
+    <Card className="min-h-[300px]">
       {/* ── navigation row ─────────────────────────────────────────── */}
       <div className="relative flex items-center justify-center gap-3">
         <button
@@ -121,15 +121,16 @@ export function DayTimeline() {
         )}
       </p>
 
-      {/* ── body ───────────────────────────────────────────────────── */}
-      {!detail ? (
-        <div className="mt-4 h-24 animate-pulse" />
-      ) : detail.total_seconds === 0 && detail.completed.length === 0 ? (
-        <p className="mt-6 mb-2 text-center text-sm text-dim">
-          Nothing tracked or completed on {dayLabel(detail.date).toLowerCase()}.
-        </p>
-      ) : (
-        <div className="mt-4 grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2">
+      {/* ── body (fixed floor height so day switches never jump) ───── */}
+      <div className="min-h-[190px]">
+        {!detail ? (
+          <div className="h-full animate-pulse rounded-lg bg-panel-hover/40" />
+        ) : detail.total_seconds === 0 && detail.completed.length === 0 ? (
+          <p className="flex h-full items-center justify-center text-sm text-dim">
+            Nothing tracked or completed on {dayLabel(detail.date).toLowerCase()}.
+          </p>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2">
           {/* tracked */}
           <section>
             <h3 className="mb-2 border-b border-line/60 pb-1 text-[11px] font-semibold tracking-wider text-dim uppercase">
@@ -212,7 +213,8 @@ export function DayTimeline() {
             )}
           </section>
         </div>
-      )}
+        )}
+      </div>
     </Card>
   )
 }
