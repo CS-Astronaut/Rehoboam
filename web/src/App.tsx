@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { api } from './api'
 import { BoardView } from './components/BoardView'
 import { DayTimeline } from './components/DayTimeline'
@@ -7,11 +8,15 @@ import { TodayPanel } from './components/TodayPanel'
 import { TrackingCard } from './components/TrackingCard'
 import { usePolling } from './hooks/usePolling'
 import { formatClock } from './lib/format'
+import { Analytics } from './pages/Analytics'
 
 const LIVE_MS = 1000
 const SLOW_MS = 20000
 
+type Tab = 'overview' | 'analytics'
+
 export default function App() {
+  const [tab, setTab] = useState<Tab>('overview')
   const live = usePolling(api.live, LIVE_MS)
   const board = usePolling(api.board, SLOW_MS)
   const history = usePolling(() => api.history(180), 60000)
@@ -25,8 +30,24 @@ export default function App() {
         <h1 className="font-mono text-sm font-bold tracking-[0.3em] text-blue">
           REHOBOAM
         </h1>
+        <div className="ml-6 flex items-center gap-1">
+          {(['overview', 'analytics'] as Tab[]).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
+                tab === t
+                  ? 'bg-blue/15 text-blue'
+                  : 'text-dim hover:text-fg'
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
         <span className="hidden truncate text-xs text-dim sm:block">
-          {activeTask ? `▸ ${activeTask.description}` : 'task & time overview'}
+          {activeTask ? `▸ ${activeTask.description}` : ''}
         </span>
         <div className="ml-auto flex items-center gap-3 text-xs">
           {live.data?.tracking && (
@@ -43,22 +64,26 @@ export default function App() {
         </div>
       </header>
 
-      <main className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <TrackingCard
-          live={live.data}
-          error={live.error}
-          fetchedAt={live.fetchedAt}
-        />
-        <TodayPanel live={live.data} />
-        <HistoryChart history={history.data?.history ?? null} />
-        <Heatmap history={history.data?.history ?? null} />
-        <div className="lg:col-span-2">
-          <BoardView board={board.data} refreshBoard={board.refresh} />
-        </div>
-        <div className="lg:col-span-2">
-          <DayTimeline />
-        </div>
-      </main>
+      {tab === 'analytics' ? (
+        <Analytics />
+      ) : (
+        <main className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <TrackingCard
+            live={live.data}
+            error={live.error}
+            fetchedAt={live.fetchedAt}
+          />
+          <TodayPanel live={live.data} />
+          <HistoryChart history={history.data?.history ?? null} />
+          <Heatmap history={history.data?.history ?? null} />
+          <div className="lg:col-span-2">
+            <BoardView board={board.data} refreshBoard={board.refresh} />
+          </div>
+          <div className="lg:col-span-2">
+            <DayTimeline />
+          </div>
+        </main>
+      )}
     </div>
   )
 }

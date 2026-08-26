@@ -1,4 +1,10 @@
-import type { Board, DayDetail, History, LiveState, Summary } from './types'
+import type {
+  AnalyticsBundle,
+  Board,
+  DayDetail,
+  History,
+  LiveState,
+} from './types'
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path)
@@ -11,13 +17,7 @@ export const api = {
   board: () => get<Board>('/api/board'),
   history: (days: number) => get<History>(`/api/history?days=${days}`),
   day: (date: string) => get<DayDetail>(`/api/day?date=${date}`),
-  summary: (from?: string, to?: string) => {
-    const params = new URLSearchParams()
-    if (from) params.set('from', from)
-    if (to) params.set('to', to)
-    const q = params.toString()
-    return get<Summary>(`/api/summary${q ? `?${q}` : ''}`)
-  },
+  analytics: (days: number) => get<AnalyticsBundle>(`/api/analytics?days=${days}`),
   moveTask: async (id: number, groupName: string): Promise<void> => {
     const res = await fetch(`/api/tasks/${id}/group`, {
       method: 'POST',

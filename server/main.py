@@ -398,6 +398,224 @@ def get_day(date: date = Query(...)) -> dict:
     }
 
 
+@app.get("/api/analytics")
+def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
+    """Aggregated analytics bundle for the Analytics tab.
+
+    Profiles/balance/cumulative cover the last `days` days (inclusive of
+    today); group_balance.previous covers the equal-length window before it.
+    Velocity uses the last 12 Saturday-start weeks; leaderboard, lead times
+    and aging tasks are all-time.
+    """
+    end = datetime.now().date()
+    start = end - timedelta(days=days - 1)
+    prev_start = start - timedelta(days=days)
+    prev_end = start - timedelta(days=1)
+
+    def group_totals(frm: date, to: date) -> list[dict]:
+        with _db() as conn:
+            matched = conn.execute(
+                """
+                SELECT g.name AS group_name, SUM(e.duration_seconds) AS total
+                FROM time_entries e
+                JOIN tasks t ON t.id = e.task_id
+                JOIN groups g ON g.id = t.group_id
+                WHERE date(start) BETWEEN ? AND ?
+                GROUP BY g.name
+                """,
+                (frm.isoformat(), to.isoformat()),
+            ).fetchall()
+            unmatched = conn.execute(
+                "SELECT COALESCE(SUM(duration_seconds), 0) AS total "
+                "FROM time_entries WHERE task_id IS NULL "
+                "AND date(start) BETWEEN ? AND ?",
+                (frm.isoformat(), to.isoformat()),
+            ).fetchone()["total"]
+        out = [{"group_name": r["group_name"], "seconds": int(r["total"])} for r in matched]
+        if unmatched:
+            out.append({"group_name": "(unmatched)", "seconds": int(unmatched)})
+        return sorted(out, key=lambda r: r["seconds"], reverse=True)
+
+    with _db() as conn:
+        cells = conn.execute(
+            """
+            SELECT strftime('%H', start) AS hh,
+                   (CAST(strftime('%w', start) AS INTEGER) + 1) % 7 AS dow_idx,
+                   SUM(duration_seconds) AS total
+            FROM time_entries
+            WHERE date(start) BETWEEN ? AND ?
+            GROUP BY hh, dow_idx
+            """,
+            (start.isoformat(), end.isoformat()),
+        ).fetchall()
+        cum_rows = conn.execute(
+            """
+            SELECT date(start) AS d,
+                   COALESCE(g.name, '(unmatched)') AS group_name,
+                   SUM(e.duration_seconds) AS total
+            FROM time_entries e
+            LEFT JOIN tasks t ON t.id = e.task_id
+            LEFT JOIN groups g ON g.id = t.group_id
+            WHERE date(start) BETWEEN ? AND ?
+            GROUP BY d, group_name
+            """,
+            (start.isoformat(), end.isoformat()),
+        ).fetchall()
+        done_tasks = conn.execute(
+            """
+            SELECT t.id, t.description, g.name AS group_name,
+                   t.created_at, t.updated_at,
+                   COALESCE(SUM(e.duration_seconds), 0) AS total_seconds
+            FROM tasks t
+            JOIN groups g ON g.id = t.group_id
+            LEFT JOIN time_entries e ON e.task_id = t.id
+            WHERE t.is_done = 1
+            GROUP BY t.id
+            """
+        ).fetchall()
+        open_tasks = conn.execute(
+            """
+            SELECT t.id, t.description, t.created_at, g.name AS group_name
+            FROM tasks t JOIN groups g ON g.id = t.group_id
+            WHERE t.is_done = 0
+            ORDER BY t.created_at ASC LIMIT 10
+            """
+        ).fetchall()
+        board_top = conn.execute(
+            """
+            SELECT t.id, t.description, g.name AS group_name,
+                   COALESCE(SUM(e.duration_seconds), 0) AS total_seconds,
+                   MAX(date(e.start)) AS last_tracked
+            FROM tasks t
+            JOIN groups g ON g.id = t.group_id
+            LEFT JOIN time_entries e ON e.task_id = t.id
+            GROUP BY t.id
+            HAVING total_seconds > 0
+            ORDER BY total_seconds DESC LIMIT 10
+            """
+        ).fetchall()
+
+    # -- time patterns -----------------------------------------------------
+    hour_profile = [0] * 24
+    dow_profile = [0] * 7  # index 0 = Saturday … 6 = Friday
+    punchcard: dict[tuple[int, int], int] = {}
+    for c in cells:
+        secs = int(c["total"])
+        hour_profile[int(c["hh"])] += secs
+        dow_profile[int(c["dow_idx"])] += secs
+        punchcard[(int(c["dow_idx"]), int(c["hh"]))] = (
+            punchcard.get((int(c["dow_idx"]), int(c["hh"])), 0) + secs
+        )
+
+    cumulative: dict[str, dict[str, int]] = {}
+    for r in cum_rows:
+        cumulative.setdefault(r["d"], {})[r["group_name"]] = int(r["total"])
+    running: dict[str, int] = {}
+    cumulative_series = []
+    for i in range(days):
+        key = (start + timedelta(days=i)).isoformat()
+        for gname, secs in cumulative.get(key, {}).items():
+            running[gname] = running.get(gname, 0) + secs
+        cumulative_series.append({"date": key, **running.copy()})
+
+    # -- velocity (completions per Saturday-start week, last 12 weeks) -----
+    def sat_week_key(d: date) -> str:
+        return (d - timedelta(days=(d.weekday() + 2) % 7)).isoformat()
+
+    velocity: dict[str, int] = {}
+    this_week = sat_week_key(end)
+    for r in done_tasks:
+        try:
+            local_dt = (
+                datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S")
+                .replace(tzinfo=timezone.utc)
+                .astimezone()
+            )
+        except ValueError:
+            continue
+        wk = sat_week_key(local_dt.date())
+        if (end - local_dt.date()).days < 12 * 7:
+            velocity[wk] = velocity.get(wk, 0) + 1
+    velocity_series = []
+    first_week = sat_week_key(end - timedelta(days=12 * 7 - 1))
+    wk_date = datetime.strptime(first_week, "%Y-%m-%d").date()
+    while wk_date <= end:
+        key = wk_date.isoformat()
+        velocity_series.append(
+            {"week_start": key, "completed": velocity.get(key, 0)}
+        )
+        wk_date += timedelta(days=7)
+    del this_week
+
+    lead_times = []
+    for r in done_tasks:
+        try:
+            c = datetime.strptime(r["created_at"], "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
+            u = datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
+        except ValueError:
+            continue
+        lead_times.append(
+            {
+                "id": r["id"],
+                "description": r["description"],
+                "completed": u.astimezone().date().isoformat(),
+                "lead_days": round((u - c).total_seconds() / 86400, 2),
+            }
+        )
+
+    aging_open = []
+    for r in open_tasks:
+        try:
+            age = (
+                datetime.now(timezone.utc)
+                - datetime.strptime(r["created_at"], "%Y-%m-%d %H:%M:%S").replace(
+                    tzinfo=timezone.utc
+                )
+            ).days
+        except ValueError:
+            continue
+        aging_open.append(
+            {
+                "id": r["id"],
+                "description": r["description"],
+                "group_name": r["group_name"],
+                "age_days": age,
+            }
+        )
+
+    return {
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+        "hour_profile": hour_profile,
+        "dow_profile": dow_profile,
+        "punchcard": [
+            {"dow": d, "hour": h, "seconds": s} for (d, h), s in punchcard.items()
+        ],
+        "group_balance": {
+            "current": group_totals(start, end),
+            "previous": group_totals(prev_start, prev_end),
+        },
+        "cumulative": cumulative_series,
+        "velocity": velocity_series,
+        "lead_times": lead_times,
+        "aging_open": aging_open,
+        "leaderboard": [
+            {
+                "id": r["id"],
+                "description": r["description"],
+                "group_name": r["group_name"],
+                "total_seconds": int(r["total_seconds"]),
+                "last_tracked": r["last_tracked"],
+            }
+            for r in board_top
+        ],
+    }
+
+
 @app.get("/api/live")
 def get_live() -> dict:
     snap = _read_snapshot()
