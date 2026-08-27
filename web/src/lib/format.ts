@@ -1,19 +1,55 @@
 const PALETTE = [
   '#7aa2f7', // blue
-  '#bb9af7', // purple
-  '#7dcfff', // cyan
-  '#9ece6a', // green
-  '#e0af68', // yellow
-  '#f7768e', // red
-  '#ff9e64', // orange
+  '#e0af68', // amber
+  '#f7768e', // rose
   '#73daca', // teal
+  '#bb9af7', // violet
+  '#9ece6a', // green
+  '#ff9e64', // bright orange
+  '#89ddff', // pale sky
 ]
 
-/** Deterministic color for a group name. */
+// Stable, pairwise-distinct palette-slot assignment for groups. Permanent
+// claims are made ONLY through syncGroupColors() seeded from the
+// authoritative group list (order-independent, case-insensitive);
+// groupColor() falls back to a temporary first-free slot for stragglers
+// seen before any seeding landed.
+const claimed = new Map<string, string>()
+let claimCursor = 0
+
+/** Groups are COLLATE NOCASE upstream — normalize keys accordingly. */
+function normKey(name: string): string {
+  return name.trim().toLowerCase()
+}
+
+/**
+ * Seed canonical group→color claims from the full group list. Called with
+ * /api/board's groups or the union surfaced by an analytics bundle, this
+ * guarantees no two known groups share a swatch.
+ */
+export function syncGroupColors(names: readonly string[]): void {
+  for (const raw of names) {
+    const name = raw?.trim()
+    if (!name || name === '(unmatched)') continue
+    const key = normKey(name)
+    if (!claimed.has(key)) {
+      claimed.set(key, PALETTE[claimCursor++ % PALETTE.length])
+    }
+  }
+}
+
 export function groupColor(name: string): string {
+  const owned = claimed.get(normKey(name))
+  if (owned) return owned
+  // straggler: deterministic temporary pick that avoids taken slots
   let hash = 0
   for (let i = 0; i < name.length; i++) {
     hash = (hash * 31 + name.charCodeAt(i)) | 0
+  }
+  const taken = new Set(claimed.values())
+  for (let step = 0; step < PALETTE.length; step++) {
+    const candidate = PALETTE[(Math.abs(hash) + step) % PALETTE.length]
+    if (!taken.has(candidate)) return candidate
   }
   return PALETTE[Math.abs(hash) % PALETTE.length]
 }

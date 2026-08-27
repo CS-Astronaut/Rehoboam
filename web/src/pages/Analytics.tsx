@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { api } from '../api'
 import { usePolling } from '../hooks/usePolling'
 import { Card } from '../components/TrackingCard'
+import { syncGroupColors } from '../lib/format'
 import { CumulativeStack } from '../components/analytics/CumulativeStack'
 import { GroupBalance } from '../components/analytics/GroupBalance'
 import { Highlights } from '../components/analytics/Highlights'
@@ -24,6 +25,18 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 export function Analytics() {
   const [days, setDays] = useState<(typeof RANGES)[number]>(30)
   const { data, error } = usePolling(() => api.analytics(days), 60000, [days])
+
+  // canonical group→swatch claims from everything the bundle names,
+  // applied before any child renders
+  useMemo(() => {
+    if (!data) return
+    const names = [...data.group_balance.current, ...data.group_balance.previous].map(
+      (g) => g.group_name,
+    )
+    data.leaderboard.forEach((r) => names.push(r.group_name))
+    data.aging_open.forEach((t) => names.push(t.group_name))
+    syncGroupColors(names)
+  }, [data])
 
   return (
     <div className="space-y-4">

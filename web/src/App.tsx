@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from './api'
 import { BoardView } from './components/BoardView'
 import { DayTimeline } from './components/DayTimeline'
@@ -7,7 +7,7 @@ import { HistoryChart } from './components/HistoryChart'
 import { TodayPanel } from './components/TodayPanel'
 import { TrackingCard } from './components/TrackingCard'
 import { usePolling } from './hooks/usePolling'
-import { formatClock } from './lib/format'
+import { formatClock, syncGroupColors } from './lib/format'
 import { Analytics } from './pages/Analytics'
 
 const LIVE_MS = 1000
@@ -23,6 +23,11 @@ export default function App() {
 
   const connected = live.error === null
   const activeTask = live.data?.tasks.find((t) => t.is_active)
+
+  // canonical group→swatch claims from the authoritative board listing
+  useEffect(() => {
+    if (board.data) syncGroupColors(board.data.groups.map((g) => g.name))
+  }, [board.data])
 
   return (
     <div className="mx-auto max-w-7xl px-4 pb-10">
