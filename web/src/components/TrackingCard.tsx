@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { formatClock, groupColor } from '../lib/format'
+import { formatClock, formatTime, groupColor } from '../lib/format'
 import type { LiveState } from '../types'
 
 interface Props {
@@ -79,7 +79,7 @@ export function TrackingCard({ live, error, fetchedAt }: Props) {
             </p>
             {active && live.started_at && (
               <p className="mt-1 text-xs text-dim">
-                started {new Date(live.started_at.replace(' ', 'T')).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                started {formatTime(live.started_at)}
               </p>
             )}
           </div>
