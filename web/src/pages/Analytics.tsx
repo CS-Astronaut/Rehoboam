@@ -3,14 +3,23 @@ import { api } from '../api'
 import { usePolling } from '../hooks/usePolling'
 import { Card } from '../components/TrackingCard'
 import { CumulativeStack } from '../components/analytics/CumulativeStack'
-import { DowRhythm } from '../components/analytics/DowRhythm'
 import { GroupBalance } from '../components/analytics/GroupBalance'
-import { HourProfile } from '../components/analytics/HourProfile'
+import { Highlights } from '../components/analytics/Highlights'
+import { KpiStrip } from '../components/analytics/KpiStrip'
 import { Leaderboard } from '../components/analytics/Leaderboard'
 import { Momentum } from '../components/analytics/Momentum'
 import { PunchCard } from '../components/analytics/PunchCard'
 
 const RANGES = [7, 30, 90] as const
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <h2 className="flex items-center gap-3 pt-2 text-[11px] font-semibold uppercase tracking-[0.25em] text-dim">
+      {children}
+      <span className="flex-1 border-t border-line/50" />
+    </h2>
+  )
+}
 
 export function Analytics() {
   const [days, setDays] = useState<(typeof RANGES)[number]>(30)
@@ -58,19 +67,12 @@ export function Analytics() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card>
-              <HourProfile profile={data.hour_profile} />
-            </Card>
-            <Card>
-              <DowRhythm profile={data.dow_profile} />
-            </Card>
-          </div>
+          {/* how am i doing? */}
+          <KpiStrip kpi={data.kpi} days={days} />
+          <Highlights items={data.highlights} />
 
-          <Card>
-            <PunchCard cells={data.punchcard} />
-          </Card>
-
+          {/* where does my time go? */}
+          <SectionTitle>where does my time go</SectionTitle>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Card>
               <GroupBalance
@@ -83,6 +85,14 @@ export function Analytics() {
             </Card>
           </div>
 
+          {/* when do you work? — github-style weekday×hour heatmap */}
+          <SectionTitle>when do you work</SectionTitle>
+          <Card>
+            <PunchCard cells={data.punchcard} />
+          </Card>
+
+          {/* what needs attention? */}
+          <SectionTitle>progress &amp; loose ends</SectionTitle>
           <Card>
             <Momentum
               velocity={data.velocity}
@@ -90,9 +100,8 @@ export function Analytics() {
               agingOpen={data.aging_open}
             />
           </Card>
-
           <Card>
-            <Leaderboard rows={data.leaderboard} />
+            <Leaderboard rows={data.leaderboard} days={days} />
           </Card>
         </>
       )}

@@ -3,15 +3,16 @@ import {
   BarChart,
   CartesianGrid,
   ResponsiveContainer,
-  Scatter,
-  ScatterChart,
   Tooltip,
   XAxis,
   YAxis,
-  ZAxis,
 } from 'recharts'
 import { formatDate, groupColor } from '../../lib/format'
 import type { AnalyticsBundle } from '../../types'
+
+function oneDecimal(n: number): string {
+  return String(Math.round(n * 10) / 10)
+}
 
 export function Momentum({
   velocity,
@@ -22,15 +23,17 @@ export function Momentum({
   leadTimes: AnalyticsBundle['lead_times']
   agingOpen: AnalyticsBundle['aging_open']
 }) {
-  const scatterData = leadTimes.map((t) => ({
-    x: new Date(t.completed + 'T00:00:00').getTime(),
-    y: t.lead_days,
-    z: t.id,
-    description: t.description,
-  }))
+  // completion-age summary instead of a second chart telling the same story
+  const leads = [...leadTimes].map((t) => t.lead_days).sort((a, b) => a - b)
+  const median =
+    leads.length === 0
+      ? null
+      : leads.length % 2 === 1
+        ? leads[(leads.length - 1) / 2]
+        : (leads[leads.length / 2 - 1] + leads[leads.length / 2]) / 2
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
       {/* velocity */}
       <section>
         <h3 className="text-xs font-semibold tracking-widest text-dim uppercase">
@@ -74,62 +77,25 @@ export function Momentum({
             </BarChart>
           </ResponsiveContainer>
         </div>
-      </section>
-
-      {/* lead time scatter */}
-      <section>
-        <h3 className="text-xs font-semibold tracking-widest text-dim uppercase">
-          Task age at completion
-        </h3>
-        <div className="mt-2 h-[170px]">
-          <ResponsiveContainer width="100%" height="100%">
-            <ScatterChart margin={{ top: 8, right: 8, bottom: 0, left: -20 }}>
-              <CartesianGrid stroke="#2f334d" strokeDasharray="3 6" />
-              <XAxis
-                dataKey="x"
-                type="number"
-                domain={['dataMin', 'dataMax']}
-                tickFormatter={(v: number) => formatDate(new Date(v).toISOString().slice(0, 10))}
-                tick={{ fill: '#565f89', fontSize: 9 }}
-                axisLine={{ stroke: '#2f334d' }}
-                tickLine={false}
-              />
-              <YAxis
-                dataKey="y"
-                name="days"
-                tick={{ fill: '#565f89', fontSize: 10 }}
-                axisLine={false}
-                tickLine={false}
-                width={40}
-                unit="d"
-              />
-              <ZAxis dataKey="z" range={[40, 40]} />
-              <Tooltip
-                cursor={{ strokeDasharray: '3 3' }}
-                formatter={(v: unknown, name) =>
-                  name === 'days' ? [`${v} d`, 'age'] : [String(v), String(name)]
-                }
-                labelFormatter={() => ''}
-                content={({ payload }) => {
-                  const p = payload?.[0]?.payload as
-                    | { description?: string; y?: number; x?: number }
-                    | undefined
-                  if (!p?.description) return null
-                  return (
-                    <div className="max-w-56 rounded-lg border border-line bg-panel px-3 py-2 text-xs shadow-xl">
-                      <p className="line-clamp-2 text-fg/90">{p.description}</p>
-                      <p className="mt-1 font-mono tabular-nums text-dim">
-                        {p.y ?? '?'} days · done{' '}
-                        {formatDate(new Date((p.x ?? Date.now())).toISOString().slice(0, 10))}
-                      </p>
-                    </div>
-                  )
-                }}
-              />
-              <Scatter data={scatterData} fill="#7aa2f7" fillOpacity={0.75} />
-            </ScatterChart>
-          </ResponsiveContainer>
-        </div>
+        {median !== null && (
+          <p className="mt-1.5 text-[11px] leading-relaxed text-dim">
+            median age at completion{' '}
+            <span className="font-mono tabular-nums text-cyan">{oneDecimal(median)}d</span>
+            {leads.length > 1 && (
+              <>
+                {' '}· fastest{' '}
+                <span className="font-mono tabular-nums text-green">
+                  {oneDecimal(leads[0])}d
+                </span>
+                {' '}· slowest{' '}
+                <span className="font-mono tabular-nums text-yellow">
+                  {oneDecimal(leads[leads.length - 1])}d
+                </span>
+              </>
+            )}
+            {` (${leads.length} done in range)`}
+          </p>
+        )}
       </section>
 
       {/* aging open tasks */}
