@@ -139,19 +139,12 @@ def _fallback_live() -> dict:
         started_at = rehoboam_db._parse_timew_ts(entry.get("start", ""))
         with rehoboam_db.get_db_connection() as conn:
             active_task_id = rehoboam_db.match_task_id(conn, entry.get("annotation", ""))
-        if started_at:
-            try:
-                live_seconds = max(
-                    int(
-                        (
-                            datetime.now()
-                            - datetime.strptime(started_at, "%Y-%m-%d %H:%M:%S")
-                        ).total_seconds()
-                    ),
-                    0,
-                )
-            except ValueError:
-                pass
+        # _parse_timew_ts returns a naive UTC string (schema v2) — diff in UTC
+        start_dt = _ts_utc(started_at)
+        if start_dt is not None:
+            live_seconds = max(
+                int((datetime.now(timezone.utc) - start_dt).total_seconds()), 0
+            )
         break
     if active_task_id is not None and active_task_id in by_id:
         by_id[active_task_id]["is_active"] = True
@@ -184,19 +177,12 @@ def _live_from_snapshot(snap: dict) -> dict:
     started_at = None
     if active is not None and snap.get("tracking"):
         started_at = _active_start_time()
-        if started_at:
-            try:
-                elapsed = max(
-                    int(
-                        (
-                            datetime.now()
-                            - datetime.strptime(started_at, "%Y-%m-%d %H:%M:%S")
-                        ).total_seconds()
-                    ),
-                    0,
-                )
-            except ValueError:
-                pass
+        # started_at is a naive UTC string (schema v2) — diff in UTC, not local
+        start_dt = _ts_utc(started_at)
+        if start_dt is not None:
+            elapsed = max(
+                int((datetime.now(timezone.utc) - start_dt).total_seconds()), 0
+            )
     return {
         "source": "snapshot",
         "tracking": bool(snap.get("tracking")),
@@ -213,6 +199,37 @@ def _db() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 3000;")
     return conn
+
+
+def _ts_utc(text: Optional[str]) -> Optional[datetime]:
+    """Naive UTC 'YYYY-MM-DD HH:MM:SS' (DB convention since schema v2) → aware."""
+    if not text:
+        return None
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        return None
+
+
+def _utc_bounds(begin_local: date, end_local: date) -> tuple[str, str]:
+    """UTC string range [>= , <) covering local calendar days begin..end inclusive.
+
+    time_entries.start stores naive UTC strings (schema v2); SQLite string
+    comparison is therefore chronological, so windows must be expressed as
+    UTC instants derived from the local day boundaries.
+    """
+    begin = datetime.combine(
+        begin_local, datetime.min.time()
+    ).astimezone().astimezone(timezone.utc)
+    end_excl = datetime.combine(
+        end_local + timedelta(days=1), datetime.min.time()
+    ).astimezone().astimezone(timezone.utc)
+    return (
+        begin.strftime("%Y-%m-%d %H:%M:%S"),
+        end_excl.strftime("%Y-%m-%d %H:%M:%S"),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -319,7 +336,8 @@ def complete_task(task_id: int) -> dict:
 def get_day(date: date = Query(...)) -> dict:
     """Everything that happened on one local calendar day.
 
-    - tracked: per-task seconds from time_entries (start is stored local)
+    - tracked: per-task seconds from time_entries (naive UTC strings since
+      schema v2 — local-day windows are derived via UTC bounds)
     - completed: tasks whose UTC updated_at falls on this day in local time
     """
     day_str = date.isoformat()
@@ -343,8 +361,9 @@ def get_day(date: date = Query(...)) -> dict:
         ).fetchall()
         unmatched = conn.execute(
             "SELECT COALESCE(SUM(duration_seconds), 0) AS total "
-            "FROM time_entries WHERE task_id IS NULL AND date(start) = ?",
-            (day_str,),
+            "FROM time_entries WHERE task_id IS NULL "
+            "AND start >= ? AND start < ?",
+            _utc_bounds(date, date),
         ).fetchone()["total"]
 
     info_by_id = {r["id"]: r for r in task_rows}
@@ -398,14 +417,43 @@ def get_day(date: date = Query(...)) -> dict:
     }
 
 
+# --- insight thresholds (tunable knobs for /api/analytics) -------------------
+UNMATCHED_SHARE_WARN = 0.10    # ≥10% unmatched tracked time → warn highlight
+QUIET_DAYS_WARN = 3            # ≥3 consecutive days without tracking → warn
+SPIKE_MULTIPLIER = 1.8         # day ≥1.8× the active-day mean → info spike
+SPIKE_MIN_ACTIVE_DAYS = 5      # need enough active days for a fair mean
+DELTA_PCT_MIN = 25             # group moved ≥25% vs previous window → note
+DELTA_MIN_PREV_SECONDS = 1800  # …but the previous window needs a ≥30min baseline
+NEGLECT_MIN_ALLTIME = 3600     # only flag groups with ≥1h lifetime tracked
+NEGLECT_WINDOW_DAYS = 14       # neglect check only runs for windows ≥14d
+VELOCITY_MIN_WEEKS = 8         # completed-per-week chart span, in weeks
+VELOCITY_MAX_WEEKS = 26
+HIGHLIGHTS_MAX = 4             # cap on insight rows returned
+
+
+def _human_secs(seconds: float) -> str:
+    """Compact '45m' / '3.4h' / '12h' formatting for narrative text."""
+    s = int(max(0, round(seconds)))
+    if s < 3600:
+        return f"{s // 60}m"
+    h = s / 3600
+    return f"{h:.1f}h" if h < 10 else f"{round(h)}h"
+
+
 @app.get("/api/analytics")
 def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
     """Aggregated analytics bundle for the Analytics tab.
 
-    Profiles/balance/cumulative cover the last `days` days (inclusive of
-    today); group_balance.previous covers the equal-length window before it.
-    Velocity uses the last 12 Saturday-start weeks; leaderboard, lead times
-    and aging tasks are all-time.
+    Windows: profiles/punchcard/cumulative/group_balance/kpi cover the last
+    `days` days inclusive of today; `kpi.prev_*` and group_balance.previous
+    cover the equal-length window right before it. Velocity spans
+    clamp(ceil(days/7), VELOCITY_MIN_WEEKS..VELOCITY_MAX_WEEKS) Saturday-start
+    weeks; completions and lead_times are scoped to the window; the
+    leaderboard merges top window and top all-time rows (the UI picks which
+    metric to show); aging open tasks stay all-time.
+
+    `highlights` emits at most HIGHLIGHTS_MAX narrative rows ranked
+    warn → info → good; thresholds are the module-level constants above.
     """
     end = datetime.now().date()
     start = end - timedelta(days=days - 1)
@@ -413,6 +461,7 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
     prev_end = start - timedelta(days=1)
 
     def group_totals(frm: date, to: date) -> list[dict]:
+        lo, hi = _utc_bounds(frm, to)
         with _db() as conn:
             matched = conn.execute(
                 """
@@ -420,16 +469,16 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
                 FROM time_entries e
                 JOIN tasks t ON t.id = e.task_id
                 JOIN groups g ON g.id = t.group_id
-                WHERE date(start) BETWEEN ? AND ?
+                WHERE e.start >= ? AND e.start < ?
                 GROUP BY g.name
                 """,
-                (frm.isoformat(), to.isoformat()),
+                (lo, hi),
             ).fetchall()
             unmatched = conn.execute(
                 "SELECT COALESCE(SUM(duration_seconds), 0) AS total "
                 "FROM time_entries WHERE task_id IS NULL "
-                "AND date(start) BETWEEN ? AND ?",
-                (frm.isoformat(), to.isoformat()),
+                "AND start >= ? AND start < ?",
+                (lo, hi),
             ).fetchone()["total"]
         out = [{"group_name": r["group_name"], "seconds": int(r["total"])} for r in matched]
         if unmatched:
@@ -437,30 +486,50 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
         return sorted(out, key=lambda r: r["seconds"], reverse=True)
 
     with _db() as conn:
+        utc_lo, utc_hi = _utc_bounds(start, end)
         cells = conn.execute(
             """
-            SELECT strftime('%H', start) AS hh,
-                   (CAST(strftime('%w', start) AS INTEGER) + 1) % 7 AS dow_idx,
+            SELECT strftime('%H', start, 'localtime') AS hh,
+                   (CAST(strftime('%w', start, 'localtime') AS INTEGER) + 1) % 7
+                       AS dow_idx,
                    SUM(duration_seconds) AS total
             FROM time_entries
-            WHERE date(start) BETWEEN ? AND ?
+            WHERE start >= ? AND start < ?
             GROUP BY hh, dow_idx
             """,
-            (start.isoformat(), end.isoformat()),
+            (utc_lo, utc_hi),
         ).fetchall()
         cum_rows = conn.execute(
             """
-            SELECT date(start) AS d,
+            SELECT date(start, 'localtime') AS d,
                    COALESCE(g.name, '(unmatched)') AS group_name,
                    SUM(e.duration_seconds) AS total
             FROM time_entries e
             LEFT JOIN tasks t ON t.id = e.task_id
             LEFT JOIN groups g ON g.id = t.group_id
-            WHERE date(start) BETWEEN ? AND ?
+            WHERE start >= ? AND start < ?
             GROUP BY d, group_name
             """,
-            (start.isoformat(), end.isoformat()),
+            (utc_lo, utc_hi),
         ).fetchall()
+        daily = conn.execute(
+            """
+            SELECT date(start, 'localtime') AS d, SUM(duration_seconds) AS total
+            FROM time_entries
+            WHERE start >= ? AND start < ?
+            GROUP BY d
+            """,
+            (utc_lo, utc_hi),
+        ).fetchall()
+        sess = conn.execute(
+            """
+            SELECT COALESCE(SUM(duration_seconds), 0) AS total,
+                   COUNT(*) AS n
+            FROM time_entries
+            WHERE start >= ? AND start < ?
+            """,
+            (utc_lo, utc_hi),
+        ).fetchone()
         done_tasks = conn.execute(
             """
             SELECT t.id, t.description, g.name AS group_name,
@@ -481,18 +550,27 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
             ORDER BY t.created_at ASC LIMIT 10
             """
         ).fetchall()
-        board_top = conn.execute(
-            """
+        lb_sql = """
             SELECT t.id, t.description, g.name AS group_name,
-                   COALESCE(SUM(e.duration_seconds), 0) AS total_seconds,
-                   MAX(date(e.start)) AS last_tracked
+                   COALESCE(SUM(e.duration_seconds), 0) AS alltime_seconds,
+                   COALESCE(SUM(CASE WHEN date(e.start, 'localtime')
+                                          BETWEEN ? AND ?
+                                     THEN e.duration_seconds ELSE 0 END), 0)
+                       AS window_seconds,
+                   MAX(date(e.start, 'localtime')) AS last_tracked
             FROM tasks t
             JOIN groups g ON g.id = t.group_id
             LEFT JOIN time_entries e ON e.task_id = t.id
             GROUP BY t.id
-            HAVING total_seconds > 0
-            ORDER BY total_seconds DESC LIMIT 10
+            HAVING alltime_seconds > 0 OR window_seconds > 0
             """
+        lb_top_all = conn.execute(
+            lb_sql + " ORDER BY alltime_seconds DESC LIMIT 10",
+            (start.isoformat(), end.isoformat()),
+        ).fetchall()
+        lb_top_win = conn.execute(
+            lb_sql + " ORDER BY window_seconds DESC LIMIT 10",
+            (start.isoformat(), end.isoformat()),
         ).fetchall()
 
     # -- time patterns -----------------------------------------------------
@@ -518,26 +596,39 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
             running[gname] = running.get(gname, 0) + secs
         cumulative_series.append({"date": key, **running.copy()})
 
-    # -- velocity (completions per Saturday-start week, last 12 weeks) -----
+    # -- completions: week buckets + window scoping -------------------------
     def sat_week_key(d: date) -> str:
         return (d - timedelta(days=(d.weekday() + 2) % 7)).isoformat()
 
-    velocity: dict[str, int] = {}
-    this_week = sat_week_key(end)
+    weeks_span = min(VELOCITY_MAX_WEEKS, max(VELOCITY_MIN_WEEKS, -(-days // 7)))
+
+    parsed_done = []
     for r in done_tasks:
         try:
-            local_dt = (
-                datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S")
-                .replace(tzinfo=timezone.utc)
-                .astimezone()
+            c_dt = datetime.strptime(r["created_at"], "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
+            u_dt = datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
             )
         except ValueError:
             continue
-        wk = sat_week_key(local_dt.date())
-        if (end - local_dt.date()).days < 12 * 7:
+        parsed_done.append((r, c_dt, u_dt.astimezone()))
+
+    completed_now = sum(
+        1 for _, _, lu in parsed_done if start <= lu.date() <= end
+    )
+    completed_prev = sum(
+        1 for _, _, lu in parsed_done if prev_start <= lu.date() <= prev_end
+    )
+
+    velocity: dict[str, int] = {}
+    for _, _, lu in parsed_done:
+        wk = sat_week_key(lu.date())
+        if (end - lu.date()).days < weeks_span * 7:
             velocity[wk] = velocity.get(wk, 0) + 1
     velocity_series = []
-    first_week = sat_week_key(end - timedelta(days=12 * 7 - 1))
+    first_week = sat_week_key(end - timedelta(days=weeks_span * 7 - 1))
     wk_date = datetime.strptime(first_week, "%Y-%m-%d").date()
     while wk_date <= end:
         key = wk_date.isoformat()
@@ -545,27 +636,17 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
             {"week_start": key, "completed": velocity.get(key, 0)}
         )
         wk_date += timedelta(days=7)
-    del this_week
 
-    lead_times = []
-    for r in done_tasks:
-        try:
-            c = datetime.strptime(r["created_at"], "%Y-%m-%d %H:%M:%S").replace(
-                tzinfo=timezone.utc
-            )
-            u = datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S").replace(
-                tzinfo=timezone.utc
-            )
-        except ValueError:
-            continue
-        lead_times.append(
-            {
-                "id": r["id"],
-                "description": r["description"],
-                "completed": u.astimezone().date().isoformat(),
-                "lead_days": round((u - c).total_seconds() / 86400, 2),
-            }
-        )
+    lead_times = [
+        {
+            "id": r["id"],
+            "description": r["description"],
+            "completed": lu.date().isoformat(),
+            "lead_days": round((lu - lc).total_seconds() / 86400, 2),
+        }
+        for r, lc, lu in parsed_done
+        if start <= lu.date() <= end
+    ]
 
     aging_open = []
     for r in open_tasks:
@@ -587,6 +668,140 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
             }
         )
 
+    # -- leaderboard: union of window-top and all-time-top rows -------------
+    merged_lb: dict[Any, Any] = {}
+    for r in (*lb_top_win, *lb_top_all):
+        merged_lb.setdefault(r["id"], r)
+    board_rows = sorted(
+        merged_lb.values(),
+        key=lambda r: (int(r["window_seconds"]), int(r["alltime_seconds"])),
+        reverse=True,
+    )[:12]
+
+    # -- headline KPIs -------------------------------------------------------
+    total_cur = int(sess["total"])
+    n_sessions = int(sess["n"])
+    daily_map = {r["d"]: int(r["total"]) for r in daily}
+    active_days = sum(1 for v in daily_map.values() if v > 0)
+
+    # streak of consecutive active days ending today; a quiet today doesn't
+    # reset it until tomorrow (partial day)
+    cursor_day = (
+        end if daily_map.get(end.isoformat(), 0) > 0 else end - timedelta(days=1)
+    )
+    streak = 0
+    while daily_map.get(cursor_day.isoformat(), 0) > 0 and streak < 730:
+        streak += 1
+        cursor_day -= timedelta(days=1)
+
+    peak_key = None
+    peak_secs = 0
+    if active_days:
+        peak_key, peak_secs = max(daily_map.items(), key=lambda kv: kv[1])
+
+    done_local_dates = [lu.date() for _, _, lu in parsed_done]
+
+    # -- period totals for balance + insights --------------------------------
+    cur_totals = group_totals(start, end)
+    prev_totals = group_totals(prev_start, prev_end)
+    prev_sum = sum(t["seconds"] for t in prev_totals)
+    window_total = sum(t["seconds"] for t in cur_totals)
+    window_unmatched = next(
+        (t["seconds"] for t in cur_totals if t["group_name"] == "(unmatched)"), 0
+    )
+
+    with _db() as conn:
+        lifetime_groups = {
+            r["gn"]: int(r["tot"])
+            for r in conn.execute(
+                """
+                SELECT g.name AS gn, SUM(e.duration_seconds) AS tot
+                FROM time_entries e
+                JOIN tasks t ON t.id = e.task_id
+                JOIN groups g ON g.id = t.group_id
+                GROUP BY gn
+                """
+            ).fetchall()
+        }
+
+    def pct(new: int, old: int) -> Optional[int]:
+        return None if old <= 0 else round((new - old) / old * 100)
+
+    # -- narrative highlights --------------------------------------------------
+    highlights: list[dict[str, str]] = []
+
+    if window_total > 0 and window_unmatched / window_total >= UNMATCHED_SHARE_WARN:
+        share = round(window_unmatched / window_total * 100)
+        highlights.append({
+            "severity": "warn",
+            "text": f"{share}% of tracked time in this {days}d window is "
+                    "unmatched to a task — review your TimeWarrior tags",
+        })
+
+    if daily_map:
+        last_active_day = max(k for k, v in daily_map.items() if v > 0)
+        gap = (end - date.fromisoformat(last_active_day)).days
+        if gap >= QUIET_DAYS_WARN:
+            highlights.append({
+                "severity": "warn",
+                "text": f"no tracked time in the last {gap} days",
+            })
+
+    if days >= NEGLECT_WINDOW_DAYS:
+        current_names = {t["group_name"] for t in cur_totals}
+        neglected = [
+            (name, secs)
+            for name, secs in lifetime_groups.items()
+            if name not in current_names and secs >= NEGLECT_MIN_ALLTIME
+        ]
+        for name, secs in sorted(neglected, key=lambda kv: kv[1], reverse=True)[:2]:
+            highlights.append({
+                "severity": "warn",
+                "text": f"'{name}' has no tracked time in this {days}d "
+                        f"window ({_human_secs(secs)} over its lifetime)",
+            })
+
+    if peak_key is not None and active_days >= SPIKE_MIN_ACTIVE_DAYS:
+        mean_active = total_cur / active_days
+        if peak_secs >= mean_active * SPIKE_MULTIPLIER:
+            peak_date = date.fromisoformat(peak_key)
+            highlights.append({
+                "severity": "info",
+                "text": f"{peak_date.strftime('%a')} {peak_date.month}/"
+                        f"{peak_date.day} spiked to {_human_secs(peak_secs)} — "
+                        f"{peak_secs / mean_active:.1f}× your active-day average",
+            })
+
+    prev_by_name = {t["group_name"]: t["seconds"] for t in prev_totals}
+    best_name, best_pct_val = "", 0
+    for t in cur_totals:
+        if t["group_name"] == "(unmatched)":
+            continue
+        prev_secs = prev_by_name.get(t["group_name"], 0)
+        p = pct(t["seconds"], prev_secs)
+        if (
+            p is None
+            or prev_secs < DELTA_MIN_PREV_SECONDS
+            or abs(p) < DELTA_PCT_MIN
+            or abs(p) <= abs(best_pct_val)
+        ):
+            continue
+        best_name, best_pct_val = t["group_name"], p
+    if best_name:
+        cur_secs = next(t["seconds"] for t in cur_totals if t["group_name"] == best_name)
+        arrow = "▲" if best_pct_val > 0 else "▼"
+        verb = "grew" if best_pct_val > 0 else "shrank"
+        highlights.append({
+            "severity": "good" if best_pct_val > 0 else "info",
+            "text": f"'{best_name}' {verb} to {_human_secs(cur_secs)} "
+                    f"({arrow}{abs(best_pct_val)}% vs the previous {days}d)",
+        })
+
+    if len(highlights) > HIGHLIGHTS_MAX:
+        rank = {"warn": 0, "info": 1, "good": 2}
+        highlights.sort(key=lambda h: rank[h["severity"]])
+        highlights = highlights[:HIGHLIGHTS_MAX]
+
     return {
         "from": start.isoformat(),
         "to": end.isoformat(),
@@ -595,9 +810,21 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
         "punchcard": [
             {"dow": d, "hour": h, "seconds": s} for (d, h), s in punchcard.items()
         ],
+        "kpi": {
+            "total_seconds": total_cur,
+            "prev_total_seconds": prev_sum,
+            "daily_avg_seconds": round(total_cur / days),
+            "active_days": active_days,
+            "sessions": n_sessions,
+            "avg_session_seconds": round(total_cur / n_sessions) if n_sessions else 0,
+            "streak": streak,
+            "completed_in_window": completed_now,
+            "prev_completed_in_window": completed_prev,
+        },
+        "highlights": highlights,
         "group_balance": {
-            "current": group_totals(start, end),
-            "previous": group_totals(prev_start, prev_end),
+            "current": cur_totals,
+            "previous": prev_totals,
         },
         "cumulative": cumulative_series,
         "velocity": velocity_series,
@@ -608,10 +835,11 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
                 "id": r["id"],
                 "description": r["description"],
                 "group_name": r["group_name"],
-                "total_seconds": int(r["total_seconds"]),
+                "window_seconds": int(r["window_seconds"]),
+                "alltime_seconds": int(r["alltime_seconds"]),
                 "last_tracked": r["last_tracked"],
             }
-            for r in board_top
+            for r in board_rows
         ],
     }
 
@@ -649,16 +877,18 @@ def get_board() -> dict:
 
 @app.get("/api/history")
 def get_history(days: int = Query(default=30, ge=1, le=365)) -> dict:
-    since = (datetime.now() - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    today = datetime.now().date()
+    begin = today - timedelta(days=days - 1)
+    lo, hi = _utc_bounds(begin, today)
     with _db() as conn:
         rows = conn.execute(
-            "SELECT date(start) AS d, SUM(duration_seconds) AS total "
-            "FROM time_entries WHERE date(start) >= ? GROUP BY d ORDER BY d",
-            (since,),
+            "SELECT date(start, 'localtime') AS d, SUM(duration_seconds) AS total "
+            "FROM time_entries WHERE start >= ? AND start < ? GROUP BY d ORDER BY d",
+            (lo, hi),
         ).fetchall()
     totals = {r["d"]: int(r["total"]) for r in rows}
     out = []
-    cur = datetime.now() - timedelta(days=days - 1)
+    cur = begin
     for _ in range(days):
         key = cur.strftime("%Y-%m-%d")
         out.append({"date": key, "total_seconds": totals.get(key, 0)})
@@ -673,30 +903,31 @@ def get_summary(
 ) -> dict:
     end = to or datetime.now().date()
     begin = frm or (end - timedelta(days=6))
+    lo, hi = _utc_bounds(begin, end)
     with _db() as conn:
         rows = conn.execute(
             """
             SELECT t.id, t.description, g.name AS group_name,
                    SUM(e.duration_seconds) AS total_seconds,
                    COUNT(e.id) AS intervals,
-                   MIN(date(e.start)) AS first_entry,
-                   MAX(date(e.start)) AS last_entry
+                   MIN(date(e.start, 'localtime')) AS first_entry,
+                   MAX(date(e.start, 'localtime')) AS last_entry
             FROM time_entries e
             JOIN tasks t ON t.id = e.task_id
             JOIN groups g ON g.id = t.group_id
-            WHERE date(e.start) BETWEEN ? AND ?
+            WHERE e.start >= ? AND e.start < ?
             GROUP BY t.id
             ORDER BY total_seconds DESC
             """,
-            (begin.isoformat(), end.isoformat()),
+            (lo, hi),
         ).fetchall()
         unmatched = conn.execute(
             """
             SELECT COALESCE(SUM(duration_seconds), 0) AS total
             FROM time_entries
-            WHERE task_id IS NULL AND date(start) BETWEEN ? AND ?
+            WHERE task_id IS NULL AND start >= ? AND start < ?
             """,
-            (begin.isoformat(), end.isoformat()),
+            (lo, hi),
         ).fetchone()["total"]
     return {
         "from": begin.isoformat(),
