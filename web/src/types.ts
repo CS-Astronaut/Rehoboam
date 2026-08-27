@@ -10,6 +10,7 @@ export interface LiveState {
   source: 'snapshot' | 'timew'
   tracking: boolean
   active_task_id: number | null
+  /** naive UTC 'YYYY-MM-DD HH:MM:SS' (DB convention) — format with formatTime() */
   started_at: string | null
   elapsed_seconds: number
   tasks: LiveTask[]
@@ -119,12 +120,36 @@ export interface AgingTask {
   age_days: number
 }
 
+/** One row merges range-top and all-time-top rankings (server-side union). */
 export interface LeaderboardRow {
   id: number
   description: string
   group_name: string
-  total_seconds: number
+  /** seconds tracked within the selected analytics window */
+  window_seconds: number
+  /** seconds tracked since forever */
+  alltime_seconds: number
   last_tracked: string | null
+}
+
+/** Headline numbers shown in the KPI strip, all scoped to `from..to`. */
+export interface KpiSummary {
+  total_seconds: number
+  /** sum over the equal-length window preceding this one */
+  prev_total_seconds: number
+  daily_avg_seconds: number
+  active_days: number
+  sessions: number
+  avg_session_seconds: number
+  /** consecutive active days ending today */
+  streak: number
+  completed_in_window: number
+  prev_completed_in_window: number
+}
+
+export interface Highlight {
+  severity: 'warn' | 'info' | 'good'
+  text: string
 }
 
 export interface AnalyticsBundle {
@@ -133,6 +158,8 @@ export interface AnalyticsBundle {
   hour_profile: number[]
   dow_profile: number[]
   punchcard: PunchCell[]
+  kpi: KpiSummary
+  highlights: Highlight[]
   group_balance: {
     current: GroupTotal[]
     previous: GroupTotal[]
