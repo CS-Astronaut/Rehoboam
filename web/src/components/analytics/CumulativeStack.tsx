@@ -84,6 +84,7 @@ export function CumulativeStack({ cumulative }: { cumulative: AnalyticsBundle['c
                   type="monotone"
                   dataKey={g}
                   stackId="1"
+                  isAnimationActive={false}
                   stroke={g === '(unmatched)' ? '#565f89' : groupColor(g)}
                   fill={g === '(unmatched)' ? '#565f89' : groupColor(g)}
                   fillOpacity={0.35}

@@ -61,7 +61,7 @@ export function Analytics() {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {[0, 1, 2].map((i) => (
             <Card key={i}>
-              <div className="h-[200px] animate-pulse rounded-lg bg-panel-hover/40" />
+              <div className="h-[200px] rounded-lg bg-panel-hover/40" />
             </Card>
           ))}
         </div>

@@ -28,7 +28,7 @@ export function TrackingCard({ live, error, fetchedAt }: Props) {
   if (!live) {
     return (
       <Card>
-        <div className="h-full animate-pulse" />
+        <div className="h-full" />
       </Card>
     )
   }
@@ -67,7 +67,7 @@ export function TrackingCard({ live, error, fetchedAt }: Props) {
           </div>
           <div
             className={`mt-1 h-3 w-3 shrink-0 rounded-full ${
-              live.tracking ? 'animate-pulse bg-green' : 'bg-line'
+              live.tracking ? 'bg-green' : 'bg-line'
             }`}
           />
         </div>

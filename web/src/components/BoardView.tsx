@@ -124,7 +124,7 @@ export function BoardView({ board, refreshBoard }: Props) {
     return (
       <Card>
         <h2 className="mb-3 text-xs font-semibold tracking-widest text-dim uppercase">Board</h2>
-        <div className="h-24 animate-pulse" />
+        <div className="h-24" />
       </Card>
     )
   }

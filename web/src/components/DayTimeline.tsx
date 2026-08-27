@@ -124,7 +124,7 @@ export function DayTimeline() {
       {/* ── body (fixed floor height so day switches never jump) ───── */}
       <div className="min-h-[190px]">
         {!detail ? (
-          <div className="h-full animate-pulse rounded-lg bg-panel-hover/40" />
+          <div className="h-full rounded-lg bg-panel-hover/40" />
         ) : detail.total_seconds === 0 && detail.completed.length === 0 ? (
           <p className="flex h-full items-center justify-center text-sm text-dim">
             Nothing tracked or completed on {dayLabel(detail.date).toLowerCase()}.

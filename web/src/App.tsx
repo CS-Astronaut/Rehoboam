@@ -52,14 +52,14 @@ export default function App() {
         <div className="ml-auto flex items-center gap-3 text-xs">
           {live.data?.tracking && (
             <span className="flex items-center gap-1.5 rounded-full border border-green/40 bg-green/10 px-2.5 py-1 font-medium text-green">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-green" />
+              <span className="h-2 w-2 rounded-full bg-green" />
               <span className="max-w-48 truncate">{activeTask?.description}</span>
               <LiveElapsed base={live.data.elapsed_seconds} fetchedAt={live.fetchedAt} />
             </span>
           )}
           <span
             title={live.error ?? 'connected'}
-            className={`h-2 w-2 rounded-full ${connected ? 'bg-cyan' : 'animate-pulse bg-red'}`}
+            className={`h-2 w-2 rounded-full ${connected ? 'bg-cyan' : 'bg-red'}`}
           />
         </div>
       </header>

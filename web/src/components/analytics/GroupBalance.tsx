@@ -40,6 +40,7 @@ export function GroupBalance({
                   outerRadius="92%"
                   paddingAngle={2}
                   strokeWidth={0}
+                  isAnimationActive={false}
                 >
                   {chartData.map((g) => (
                     <Cell key={g.group_name} fill={chipColor(g.group_name)} />

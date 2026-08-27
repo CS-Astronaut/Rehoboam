@@ -73,7 +73,12 @@ export function Momentum({
                 }}
                 itemStyle={{ color: '#9ece6a' }}
               />
-              <Bar dataKey="completed" fill="#9ece6a" radius={[3, 3, 0, 0]} />
+              <Bar
+                dataKey="completed"
+                fill="#9ece6a"
+                radius={[3, 3, 0, 0]}
+                isAnimationActive={false}
+              />
             </BarChart>
           </ResponsiveContainer>
         </div>

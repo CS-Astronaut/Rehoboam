@@ -119,6 +119,7 @@ export function HistoryChart({ history }: Props) {
                 stroke="#7aa2f7"
                 strokeWidth={2}
                 fill="url(#timeGradient)"
+                isAnimationActive={false}
               />
             </AreaChart>
           </ResponsiveContainer>

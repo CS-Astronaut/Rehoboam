@@ -52,6 +52,7 @@ export function TodayPanel({ live }: Props) {
                   outerRadius="92%"
                   paddingAngle={2}
                   strokeWidth={0}
+                  isAnimationActive={false}
                 >
                   {chartData.map((entry) => (
                     <Cell key={entry.name} fill={groupColor(entry.name)} />
