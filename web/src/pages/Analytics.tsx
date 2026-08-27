@@ -85,10 +85,10 @@ export function Analytics() {
             </Card>
           </div>
 
-          {/* when do you work? — github-style weekday×hour heatmap */}
+          {/* when do you work? — fixed last-7-day heatmap, range-independent */}
           <SectionTitle>when do you work</SectionTitle>
           <Card>
-            <PunchCard cells={data.punchcard} />
+            <PunchCard days={data.week_days} />
           </Card>
 
           {/* what needs attention? */}

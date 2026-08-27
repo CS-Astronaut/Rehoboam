@@ -450,7 +450,8 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
     clamp(ceil(days/7), VELOCITY_MIN_WEEKS..VELOCITY_MAX_WEEKS) Saturday-start
     weeks; completions and lead_times are scoped to the window; the
     leaderboard merges top window and top all-time rows (the UI picks which
-    metric to show); aging open tasks stay all-time.
+    metric to show); aging open tasks stay all-time. `week_days` is a fixed
+    last-7-local-days hour grid that ignores the selector entirely.
 
     `highlights` emits at most HIGHLIGHTS_MAX narrative rows ranked
     warn → info → good; thresholds are the module-level constants above.
@@ -530,6 +531,19 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
             """,
             (utc_lo, utc_hi),
         ).fetchone()
+        # fixed last-7-local-days hour×date grid, independent of ?days
+        wk_lo, wk_hi = _utc_bounds(end - timedelta(days=6), end)
+        week_cells = conn.execute(
+            """
+            SELECT date(start, 'localtime') AS d,
+                   CAST(strftime('%H', start, 'localtime') AS INTEGER) AS h,
+                   SUM(duration_seconds) AS total
+            FROM time_entries
+            WHERE start >= ? AND start < ?
+            GROUP BY d, h
+            """,
+            (wk_lo, wk_hi),
+        ).fetchall()
         done_tasks = conn.execute(
             """
             SELECT t.id, t.description, g.name AS group_name,
@@ -802,6 +816,24 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
         highlights.sort(key=lambda h: rank[h["severity"]])
         highlights = highlights[:HIGHLIGHTS_MAX]
 
+    # -- fixed window: exact last-7-local-day heatmap rows ------------------
+    # ascending so index 6 (rendered bottom-most in the UI) is today
+    by_day_hour: dict[str, dict[int, int]] = {}
+    for r in week_cells:
+        by_day_hour.setdefault(r["d"], {})[int(r["h"])] = int(r["total"])
+    week_days: list[dict] = []
+    for offset in range(6, -1, -1):
+        d = end - timedelta(days=offset)
+        hours_by_h = by_day_hour.get(d.isoformat(), {})
+        hours = [hours_by_h.get(h, 0) for h in range(24)]
+        week_days.append(
+            {
+                "date": d.isoformat(),
+                "total_seconds": sum(hours),
+                "hours": hours,
+            }
+        )
+
     return {
         "from": start.isoformat(),
         "to": end.isoformat(),
@@ -810,6 +842,7 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
         "punchcard": [
             {"dow": d, "hour": h, "seconds": s} for (d, h), s in punchcard.items()
         ],
+        "week_days": week_days,
         "kpi": {
             "total_seconds": total_cur,
             "prev_total_seconds": prev_sum,

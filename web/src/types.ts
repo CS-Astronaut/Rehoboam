@@ -101,6 +101,16 @@ export interface PunchCell {
   seconds: number
 }
 
+/** One calendar-day row of the fixed last-7-days "when" heatmap. */
+export interface WeekDayRow {
+  /** local ISO date of this row */
+  date: string
+  /** tracked seconds across the whole day (finished intervals only) */
+  total_seconds: number
+  /** seconds per hour-of-day, indexes 0..23 */
+  hours: number[]
+}
+
 export interface VelocityWeek {
   week_start: string
   completed: number
@@ -158,6 +168,8 @@ export interface AnalyticsBundle {
   hour_profile: number[]
   dow_profile: number[]
   punchcard: PunchCell[]
+  /** fixed last-7-local-days grid; does NOT depend on the selected range */
+  week_days: WeekDayRow[]
   kpi: KpiSummary
   highlights: Highlight[]
   group_balance: {

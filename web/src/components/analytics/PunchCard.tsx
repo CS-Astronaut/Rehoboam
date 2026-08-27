@@ -1,9 +1,8 @@
 import { useMemo } from 'react'
-import { formatDuration } from '../../lib/format'
-import type { PunchCell } from '../../types'
+import { dayLabel, formatDuration } from '../../lib/format'
+import type { WeekDayRow } from '../../types'
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i)
-const DOW = ['Sa', 'Su', 'Mo', 'Tu', 'We', 'Th', 'Fr']
 
 // GitHub-style Tokyo Night ramp — level 0 stays visible on the panel bg
 // (#1f2335 would vanish against it)
@@ -18,47 +17,64 @@ function levelFor(seconds: number, max: number): number {
   return 4
 }
 
-export function PunchCard({ cells }: { cells: PunchCell[] }) {
-  const grid = useMemo(() => {
-    const m = new Map<string, number>()
-    let max = 0
-    for (const c of cells) {
-      m.set(`${c.dow}-${c.hour}`, c.seconds)
-      max = Math.max(max, c.seconds)
-    }
-    return m
-  }, [cells])
+/** Fixed last-7-local-days heatmap — rows are dates (today bottom-most),
+ *  columns are hours of day; independent of the tab's range selector. */
+export function PunchCard({ days }: { days: WeekDayRow[] }) {
+  const levelMax = useMemo(
+    () => Math.max(1, ...days.flatMap((d) => d.hours)),
+    [days],
+  )
 
   const busiest = useMemo(() => {
-    let best: PunchCell | null = null
-    for (const c of cells) if (!best || c.seconds > best.seconds) best = c
+    // plain loops keep TS narrowing happy (assignments in forEach callbacks
+    // make the result read as `never`)
+    let best: { date: string; hour: number; seconds: number } | null = null
+    for (const row of days) {
+      for (let hour = 0; hour < 24; hour++) {
+        const secs = row.hours[hour] ?? 0
+        if (secs <= 0) continue
+        if (!best || secs > best.seconds) {
+          best = { date: row.date, hour, seconds: secs }
+        }
+      }
+    }
     return best
-  }, [cells])
+  }, [days])
 
-  const levelMax = Math.max(1, ...grid.values())
+  const busiestLabel = busiest
+    ? new Date(busiest.date + 'T00:00:00').toLocaleDateString(undefined, {
+        weekday: 'short',
+        day: 'numeric',
+      })
+    : ''
 
   return (
     <div>
-      <div className="flex items-baseline justify-between">
+      <div className="flex items-baseline justify-between gap-3">
         <h3 className="text-xs font-semibold uppercase tracking-widest text-dim">
           When do you work
         </h3>
-        {busiest && busiest.seconds > 0 && (
-          <p className="text-xs text-dim">
-            busiest:{' '}
-            <span className="text-purple">
-              {DOW[busiest.dow]} {String(busiest.hour).padStart(2, '0')}:00
-            </span>
-          </p>
-        )}
+        <p className="flex items-center gap-2 text-xs text-dim">
+          <span className="rounded bg-blue/10 px-1.5 py-px text-[10px] text-blue">
+            last 7 days
+          </span>
+          {busiest && (
+            <>
+              busiest:{' '}
+              <span className="text-purple">
+                {busiestLabel} · {String(busiest.hour).padStart(2, '0')}:00
+              </span>
+            </>
+          )}
+        </p>
       </div>
 
-      {/* GitHub-style weekday × hour grid — every tile rendered, squares that
-          scale with the card width, empty cells explicitly visible */}
-      <div className="mx-auto mt-4 w-full max-w-3xl">
+      {/* rows = calendar days (today bottom-most), columns = hours; the right
+          gutter reports total time spent across each day */}
+      <div className="mx-auto mt-4 w-full max-w-4xl">
         <div
           className="grid gap-[3px]"
-          style={{ gridTemplateColumns: '1.75rem repeat(24, minmax(0, 1fr))' }}
+          style={{ gridTemplateColumns: '6.75rem repeat(24, minmax(0, 1fr)) auto' }}
         >
           <span />
           {HOURS.map((h) => (
@@ -66,27 +82,43 @@ export function PunchCard({ cells }: { cells: PunchCell[] }) {
               {h % 3 === 0 ? h : ''}
             </span>
           ))}
-          {DOW.map((label, dow) => [
-            <span
-              key={`${label}-lbl`}
-              className="flex items-center justify-end self-stretch pr-1.5 text-[10px] leading-none text-dim"
-            >
-              {label}
-            </span>,
-            ...HOURS.map((hour) => {
-              const secs = grid.get(`${dow}-${hour}`) ?? 0
-              return (
-                <span
-                  key={`t-${dow}-${hour}`}
-                  title={`${label} ${String(hour).padStart(2, '0')}:00 — ${
-                    secs > 0 ? formatDuration(secs) : 'no tracking'
-                  }`}
-                  className="aspect-square w-full rounded-[3px]"
-                  style={{ backgroundColor: LEVELS[levelFor(secs, levelMax)] }}
-                />
-              )
-            }),
-          ])}
+          <span />
+          {days.map((row) => {
+            const label = dayLabel(row.date)
+            return [
+              <span
+                key={`${row.date}-lbl`}
+                className={`flex items-center self-stretch truncate pr-1.5 text-[11px] leading-none ${
+                  label === 'Today' ? 'font-semibold text-fg/90' : 'text-dim'
+                }`}
+              >
+                {label}
+              </span>,
+              ...HOURS.map((hour) => {
+                const secs = row.hours[hour] ?? 0
+                return (
+                  <span
+                    key={`t-${row.date}-${hour}`}
+                    title={`${label} ${String(hour).padStart(2, '0')}:00 — ${
+                      secs > 0 ? formatDuration(secs) : 'no tracking'
+                    }`}
+                    className="aspect-square w-full rounded-[3px]"
+                    style={{ backgroundColor: LEVELS[levelFor(secs, levelMax)] }}
+                  />
+                )
+              }),
+              <span
+                key={`${row.date}-sum`}
+                className="flex items-center justify-end self-stretch pl-2 font-mono text-[11px] tabular-nums"
+              >
+                {row.total_seconds > 0 ? (
+                  <span className="text-cyan">{formatDuration(row.total_seconds)}</span>
+                ) : (
+                  <span className="text-dim">—</span>
+                )}
+              </span>,
+            ]
+          })}
         </div>
 
         <div className="mt-3 flex items-center justify-end gap-1.5 text-[10px] text-dim">
