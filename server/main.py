@@ -56,6 +56,11 @@ import rehoboam_db  # noqa: E402  (resolves REHOBOAM_DB_PATH from ~/.config/reho
 
 SNAPSHOT_FILE = os.path.expanduser("~/.cache/rehoboam_widget.json")
 SNAPSHOT_MAX_AGE = 5  # seconds before the snapshot is considered stale
+# postpone timestamps sidecar: task_id -> UTC "YYYY-MM-DD HH:MM:SS" (same
+# naive-UTC format as tasks.updated_at). tasks.updated_at is bumped by
+# postpone_task but also by later description edits, so this sidecar is what
+# lets the board order the postponed stack by actual postpone time.
+POSTPONE_TS_FILE = os.path.expanduser("~/.cache/rehoboam_postponed.json")
 STARTED_AT_TTL = 10  # seconds to cache the timew export used for started_at
 
 app = FastAPI(title="rehoboam-front API", docs_url="/api/docs")
@@ -110,6 +115,46 @@ def _read_snapshot() -> Optional[dict]:
         return snap
     except Exception:
         return None
+
+
+def _load_postpone_times() -> dict[int, str]:
+    try:
+        with open(POSTPONE_TS_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+        return (
+            {int(k): str(v) for k, v in raw.items()}
+            if isinstance(raw, dict)
+            else {}
+        )
+    except Exception:
+        return {}
+
+
+def _save_postpone_times(times: dict[int, str]) -> None:
+    try:
+        tmp = POSTPONE_TS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({str(k): v for k, v in sorted(times.items())}, f)
+        os.replace(tmp, POSTPONE_TS_FILE)
+    except Exception:
+        pass  # best-effort sidecar; ordering falls back to updated_at
+
+
+def _remember_postponed(task_ids: list[int]) -> None:
+    times = _load_postpone_times()
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    for task_id in task_ids:
+        times[task_id] = now
+    _save_postpone_times(times)
+
+
+def _forget_postponed(task_ids: list[int]) -> None:
+    times = _load_postpone_times()
+    if not any(tid in times for tid in task_ids):
+        return
+    for tid in task_ids:
+        times.pop(tid, None)
+    _save_postpone_times(times)
 
 
 def _fallback_live() -> dict:
@@ -422,6 +467,7 @@ def batch_move_tasks(body: TaskMoveBatch) -> dict:
         # move_task also clears is_postponed → dropping a postponed card on a
         # group column doubles as a rescue
         rehoboam_db.move_task(task_id, name)
+    _forget_postponed(body.ids)
     _push_widget_snapshot()
     return {"ok": True, "moved": body.ids, "group": name}
 
@@ -431,6 +477,7 @@ def batch_done_tasks(body: TaskIds) -> dict:
     _check_batch_ids(body.ids)
     for task_id in body.ids:
         rehoboam_db.mark_task_done(task_id)
+    _forget_postponed(body.ids)
     _push_widget_snapshot()
     return {"ok": True, "done": body.ids}
 
@@ -443,6 +490,7 @@ def batch_delete_tasks(body: TaskIds) -> dict:
         # time_entries.task_id is ON DELETE SET NULL: history survives as
         # unmatched, matching the TUI shelf's delete behavior
         rehoboam_db.delete_task(task_id)
+    _forget_postponed(body.ids)
     _push_widget_snapshot()
     return {"ok": True, "deleted": body.ids}
 
@@ -453,6 +501,7 @@ def batch_postpone_tasks(body: TaskIds) -> dict:
     for task_id in body.ids:
         # no active-task guard: the exporter auto-rescues a tracked task
         rehoboam_db.postpone_task(task_id)
+    _remember_postponed(body.ids)
     _push_widget_snapshot()
     return {"ok": True, "postponed": body.ids}
 
@@ -462,6 +511,7 @@ def batch_unpostpone_tasks(body: TaskIds) -> dict:
     _check_batch_ids(body.ids)
     for task_id in body.ids:
         rehoboam_db.unpostpone_task(task_id)
+    _forget_postponed(body.ids)
     _push_widget_snapshot()
     return {"ok": True, "unpostponed": body.ids}
 
@@ -991,6 +1041,7 @@ def get_live() -> dict:
 def get_board() -> dict:
     today = datetime.now().strftime("%Y-%m-%d")
     day_durs = rehoboam_db.get_durations_for_date(today)
+    postpone_ts = _load_postpone_times()
     with _db() as conn:
         groups = conn.execute(
             "SELECT id, name, position FROM groups ORDER BY position ASC, id ASC"
@@ -1008,7 +1059,16 @@ def get_board() -> dict:
         ).fetchall()
     return {
         "groups": [dict(g) for g in groups],
-        "tasks": [{**dict(r), "today_seconds": day_durs.get(r["id"], 0)} for r in rows],
+        "tasks": [
+            {
+                **dict(r),
+                # actual postpone time (falls back to updated_at for tasks
+                # postponed before the sidecar existed)
+                "postponed_at": postpone_ts.get(r["id"], r["updated_at"]),
+                "today_seconds": day_durs.get(r["id"], 0),
+            }
+            for r in rows
+        ],
     }
 
 

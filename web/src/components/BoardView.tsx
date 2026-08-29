@@ -184,10 +184,12 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
           isPostponed(t) &&
           !overrides.has(t.id),
       )
-      // most recently postponed first
+      // stack order: top = most recently postponed. postponed_at is the
+      // server-recorded postpone time — immune to later task edits that
+      // would reshuffle a naive updated_at sort
       .sort(
         (a, b) =>
-          b.updated_at.localeCompare(a.updated_at) || b.id - a.id,
+          b.postponed_at.localeCompare(a.postponed_at) || b.id - a.id,
       )
   }, [board, hidden, isPostponed, overrides])
 

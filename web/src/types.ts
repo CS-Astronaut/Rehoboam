@@ -30,6 +30,8 @@ export interface BoardTask {
   is_done: number
   /** dead-man-switch / manual flag — original group_id is preserved */
   is_postponed: number
+  /** when the task was postponed (server sidecar; falls back to updated_at) */
+  postponed_at: string
   position: number
   created_at: string
   updated_at: string
