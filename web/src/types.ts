@@ -28,6 +28,8 @@ export interface BoardTask {
   group_id: number
   description: string
   is_done: number
+  /** dead-man-switch / manual flag — original group_id is preserved */
+  is_postponed: number
   position: number
   created_at: string
   updated_at: string

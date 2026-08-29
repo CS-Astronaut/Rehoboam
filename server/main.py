@@ -1,10 +1,11 @@
 """
-server/main.py — read-only REST API for the REHOBOAM progress dashboard.
+server/main.py — REST API for the REHOBOAM progress dashboard.
 
-Reuses ../rehoboam/rehoboam_db.py for all board/time queries (single source of
-truth). Never mutates state: no timew imports, no DB writes — the exporter
-daemon already syncs finished TimeWarrior intervals into time_entries every
-~30 s, so the dashboard only reads.
+Reuses ../rehoboam/rehoboam_db.py for all board/time operations (single source
+of truth). Reads dominate, but the board exposes a small mutation surface
+(add / move / complete / delete / postpone — batch variants included) built on
+the same rehoboam_db helpers the TUI uses. The exporter daemon still syncs
+finished TimeWarrior intervals into time_entries every ~30 s.
 
 Live tracking state comes from the exporter's atomic snapshot
 (~/.cache/rehoboam_widget.json); if it is missing or stale, the API falls back
@@ -332,6 +333,139 @@ def complete_task(task_id: int) -> dict:
     return {"ok": True, "task_id": task_id}
 
 
+# ---------------------------------------------------------------------------
+# batch + create mutations (board multi-select support)
+# ---------------------------------------------------------------------------
+
+
+class TaskCreate(BaseModel):
+    group_name: str
+    description: str
+
+
+class TaskIds(BaseModel):
+    ids: list[int]
+
+
+class TaskMoveBatch(BaseModel):
+    ids: list[int]
+    group_name: str
+
+
+def _require_tasks(conn: sqlite3.Connection, task_ids: list[int]) -> None:
+    placeholders = ",".join("?" * len(task_ids))
+    rows = conn.execute(
+        f"SELECT id FROM tasks WHERE id IN ({placeholders})", task_ids
+    ).fetchall()
+    missing = set(task_ids) - {r["id"] for r in rows}
+    if missing:
+        raise HTTPException(
+            status_code=404, detail=f"tasks not found: {sorted(missing)}"
+        )
+
+
+def _active_task_id() -> Optional[int]:
+    """Id of the currently tracking task, best effort (None if unknown)."""
+    snap = _read_snapshot()
+    if snap is not None:
+        active = snap.get("active_task_id")
+        if isinstance(active, int):
+            return active
+    try:
+        desc = rehoboam_db.get_timew_current_description()
+        if not desc:
+            return None
+        with rehoboam_db.get_db_connection() as conn:
+            return rehoboam_db.match_task_id(conn, desc)
+    except Exception:
+        return None
+
+
+def _guard_not_tracked(task_ids: list[int]) -> None:
+    """Refuse to delete a task that is currently being tracked: the live
+    interval would lose its attribution (time_entries.task_id → NULL)."""
+    active = _active_task_id()
+    if active is not None and active in task_ids:
+        raise HTTPException(
+            status_code=409,
+            detail=f"task {active} is currently being tracked — stop tracking first",
+        )
+
+
+def _check_batch_ids(task_ids: list[int]) -> None:
+    if not task_ids:
+        raise HTTPException(status_code=422, detail="ids must not be empty")
+    with rehoboam_db.get_db_connection() as conn:
+        _require_tasks(conn, task_ids)
+
+
+@app.post("/api/tasks")
+def create_task(body: TaskCreate) -> dict:
+    name = body.group_name.strip()
+    desc = body.description.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="group_name must not be empty")
+    if not desc:
+        raise HTTPException(status_code=422, detail="description must not be empty")
+    task_id = rehoboam_db.add_task(name, desc)
+    _push_widget_snapshot()
+    return {"ok": True, "task_id": task_id, "group": name}
+
+
+@app.post("/api/tasks/move")
+def batch_move_tasks(body: TaskMoveBatch) -> dict:
+    name = body.group_name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="group_name must not be empty")
+    _check_batch_ids(body.ids)
+    for task_id in body.ids:
+        # move_task also clears is_postponed → dropping a postponed card on a
+        # group column doubles as a rescue
+        rehoboam_db.move_task(task_id, name)
+    _push_widget_snapshot()
+    return {"ok": True, "moved": body.ids, "group": name}
+
+
+@app.post("/api/tasks/done")
+def batch_done_tasks(body: TaskIds) -> dict:
+    _check_batch_ids(body.ids)
+    for task_id in body.ids:
+        rehoboam_db.mark_task_done(task_id)
+    _push_widget_snapshot()
+    return {"ok": True, "done": body.ids}
+
+
+@app.post("/api/tasks/delete")
+def batch_delete_tasks(body: TaskIds) -> dict:
+    _guard_not_tracked(body.ids)
+    _check_batch_ids(body.ids)
+    for task_id in body.ids:
+        # time_entries.task_id is ON DELETE SET NULL: history survives as
+        # unmatched, matching the TUI shelf's delete behavior
+        rehoboam_db.delete_task(task_id)
+    _push_widget_snapshot()
+    return {"ok": True, "deleted": body.ids}
+
+
+@app.post("/api/tasks/postpone")
+def batch_postpone_tasks(body: TaskIds) -> dict:
+    _check_batch_ids(body.ids)
+    for task_id in body.ids:
+        # no active-task guard: the exporter auto-rescues a tracked task
+        rehoboam_db.postpone_task(task_id)
+    _push_widget_snapshot()
+    return {"ok": True, "postponed": body.ids}
+
+
+@app.post("/api/tasks/unpostpone")
+def batch_unpostpone_tasks(body: TaskIds) -> dict:
+    _check_batch_ids(body.ids)
+    for task_id in body.ids:
+        rehoboam_db.unpostpone_task(task_id)
+    _push_widget_snapshot()
+    return {"ok": True, "unpostponed": body.ids}
+
+
 @app.get("/api/day")
 def get_day(date: date = Query(...)) -> dict:
     """Everything that happened on one local calendar day.
@@ -422,8 +556,6 @@ UNMATCHED_SHARE_WARN = 0.10    # ≥10% unmatched tracked time → warn highligh
 QUIET_DAYS_WARN = 3            # ≥3 consecutive days without tracking → warn
 SPIKE_MULTIPLIER = 1.8         # day ≥1.8× the active-day mean → info spike
 SPIKE_MIN_ACTIVE_DAYS = 5      # need enough active days for a fair mean
-DELTA_PCT_MIN = 25             # group moved ≥25% vs previous window → note
-DELTA_MIN_PREV_SECONDS = 1800  # …but the previous window needs a ≥30min baseline
 NEGLECT_MIN_ALLTIME = 3600     # only flag groups with ≥1h lifetime tracked
 NEGLECT_WINDOW_DAYS = 14       # neglect check only runs for windows ≥14d
 VELOCITY_MIN_WEEKS = 8         # completed-per-week chart span, in weeks
@@ -738,9 +870,6 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
             ).fetchall()
         }
 
-    def pct(new: int, old: int) -> Optional[int]:
-        return None if old <= 0 else round((new - old) / old * 100)
-
     # -- narrative highlights --------------------------------------------------
     highlights: list[dict[str, str]] = []
 
@@ -785,31 +914,6 @@ def get_analytics(days: int = Query(default=30, ge=7, le=365)) -> dict:
                         f"{peak_date.day} spiked to {_human_secs(peak_secs)} — "
                         f"{peak_secs / mean_active:.1f}× your active-day average",
             })
-
-    prev_by_name = {t["group_name"]: t["seconds"] for t in prev_totals}
-    best_name, best_pct_val = "", 0
-    for t in cur_totals:
-        if t["group_name"] == "(unmatched)":
-            continue
-        prev_secs = prev_by_name.get(t["group_name"], 0)
-        p = pct(t["seconds"], prev_secs)
-        if (
-            p is None
-            or prev_secs < DELTA_MIN_PREV_SECONDS
-            or abs(p) < DELTA_PCT_MIN
-            or abs(p) <= abs(best_pct_val)
-        ):
-            continue
-        best_name, best_pct_val = t["group_name"], p
-    if best_name:
-        cur_secs = next(t["seconds"] for t in cur_totals if t["group_name"] == best_name)
-        arrow = "▲" if best_pct_val > 0 else "▼"
-        verb = "grew" if best_pct_val > 0 else "shrank"
-        highlights.append({
-            "severity": "good" if best_pct_val > 0 else "info",
-            "text": f"'{best_name}' {verb} to {_human_secs(cur_secs)} "
-                    f"({arrow}{abs(best_pct_val)}% vs the previous {days}d)",
-        })
 
     if len(highlights) > HIGHLIGHTS_MAX:
         rank = {"warn": 0, "info": 1, "good": 2}
@@ -893,8 +997,8 @@ def get_board() -> dict:
         ).fetchall()
         rows = conn.execute(
             """
-            SELECT t.id, t.group_id, t.description, t.is_done, t.position,
-                   t.created_at, t.updated_at,
+            SELECT t.id, t.group_id, t.description, t.is_done, t.is_postponed,
+                   t.position, t.created_at, t.updated_at,
                    COALESCE(SUM(e.duration_seconds), 0) AS total_seconds
             FROM tasks t
             LEFT JOIN time_entries e ON e.task_id = t.id

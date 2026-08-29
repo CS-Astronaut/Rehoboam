@@ -82,7 +82,11 @@ export default function App() {
           <HistoryChart history={history.data?.history ?? null} />
           <Heatmap history={history.data?.history ?? null} />
           <div className="lg:col-span-2">
-            <BoardView board={board.data} refreshBoard={board.refresh} />
+            <BoardView
+              board={board.data}
+              refreshBoard={board.refresh}
+              activeTaskId={live.data?.active_task_id ?? null}
+            />
           </div>
           <div className="lg:col-span-2">
             <DayTimeline />

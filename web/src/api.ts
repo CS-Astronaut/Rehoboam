@@ -12,22 +12,35 @@ async function get<T>(path: string): Promise<T> {
   return (await res.json()) as T
 }
 
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+  return (await res.json()) as T
+}
+
 export const api = {
   live: () => get<LiveState>('/api/live'),
   board: () => get<Board>('/api/board'),
   history: (days: number) => get<History>(`/api/history?days=${days}`),
   day: (date: string) => get<DayDetail>(`/api/day?date=${date}`),
   analytics: (days: number) => get<AnalyticsBundle>(`/api/analytics?days=${days}`),
-  moveTask: async (id: number, groupName: string): Promise<void> => {
-    const res = await fetch(`/api/tasks/${id}/group`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ group_name: groupName }),
-    })
-    if (!res.ok) throw new Error(`move failed: ${res.status} ${res.statusText}`)
-  },
-  taskDone: async (id: number): Promise<void> => {
-    const res = await fetch(`/api/tasks/${id}/done`, { method: 'POST' })
-    if (!res.ok) throw new Error(`complete failed: ${res.status} ${res.statusText}`)
-  },
+  addTask: (groupName: string, description: string) =>
+    post<{ ok: boolean; task_id: number }>('/api/tasks', {
+      group_name: groupName,
+      description,
+    }),
+  moveTasks: (ids: number[], groupName: string) =>
+    post<{ ok: boolean }>('/api/tasks/move', { ids, group_name: groupName }),
+  tasksDone: (ids: number[]) =>
+    post<{ ok: boolean }>('/api/tasks/done', { ids }),
+  deleteTasks: (ids: number[]) =>
+    post<{ ok: boolean }>('/api/tasks/delete', { ids }),
+  postponeTasks: (ids: number[]) =>
+    post<{ ok: boolean }>('/api/tasks/postpone', { ids }),
+  unpostponeTasks: (ids: number[]) =>
+    post<{ ok: boolean }>('/api/tasks/unpostpone', { ids }),
 }
