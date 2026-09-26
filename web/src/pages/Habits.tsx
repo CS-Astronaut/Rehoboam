@@ -277,7 +277,7 @@ function HabitCard({ habit, onDelete, onUpdate }: { habit: Habit; onDelete: () =
     habit.type === 'boolean' ? !!todayVal : (todayVal as number) >= target
 
   return (
-    <Card className="!p-3 w-fit">
+    <Card className="!p-3 min-w-72 max-w-sm flex-1">
       <div className="space-y-2">
         {/* single header line: dot · name · target · [streak · total · ×] */}
         <div className="flex items-center gap-2">

@@ -46,7 +46,7 @@ export function DayTimeline() {
   return (
     <Card className="min-h-[300px]">
       {/* ── navigation row ─────────────────────────────────────────── */}
-      <div className="relative flex items-center justify-center gap-3">
+      <div className="flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
           aria-label="previous day"
@@ -60,7 +60,7 @@ export function DayTimeline() {
           type="button"
           onClick={() => setCalOpen((v) => !v)}
           title="open calendar"
-          className={`flex min-w-[280px] items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-sm font-semibold transition-colors ${
+          className={`flex flex-1 items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-sm font-semibold transition-colors ${
             calOpen ? 'border-blue bg-blue/10 text-blue' : 'border-line hover:border-blue/60'
           }`}
         >
@@ -82,7 +82,7 @@ export function DayTimeline() {
           <button
             type="button"
             onClick={() => setSelected(toKey(new Date()))}
-            className="absolute right-0 rounded-full border border-green/40 bg-green/10 px-2.5 py-0.5 text-xs font-medium text-green transition-opacity hover:opacity-80"
+            className="rounded-full border border-green/40 bg-green/10 px-2.5 py-0.5 text-xs font-medium text-green transition-opacity hover:opacity-80"
           >
             Today
           </button>
