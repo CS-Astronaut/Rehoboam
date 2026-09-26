@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { formatDuration } from '../lib/format'
+import { Skeleton } from './Skeleton'
 import type { HistoryPoint } from '../types'
 import { Card } from './TrackingCard'
 
@@ -87,8 +88,13 @@ export function Heatmap({ history }: { history: HistoryPoint[] | null }) {
       </h2>
 
       {!grid ? (
-        <div className="mt-4 flex h-[150px] items-center justify-center text-sm text-dim">
-          Loading…
+        <div className="mt-4 space-y-2">
+          <div className="flex gap-1">
+            <Skeleton className="h-3 w-6 rounded" />
+            {Array.from({ length: 18 }, (_, i) => (
+              <Skeleton key={i} className="h-[88px] w-3 rounded-sm" />
+            ))}
+          </div>
         </div>
       ) : (
         <div className="mt-4 overflow-x-auto pb-1">

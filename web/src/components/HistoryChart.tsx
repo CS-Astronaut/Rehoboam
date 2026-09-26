@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts'
 import { formatDate, formatDuration } from '../lib/format'
+import { Skeleton } from './Skeleton'
 import type { HistoryPoint } from '../types'
 import { Card } from './TrackingCard'
 
@@ -61,7 +62,9 @@ export function HistoryChart({ history }: Props) {
       </p>
 
       <div className="mt-3 h-[200px]">
-        {data.length === 0 ? (
+        {history === null ? (
+          <Skeleton className="h-full w-full rounded-lg" />
+        ) : data.length === 0 ? (
           <div className="flex h-full items-center justify-center text-sm text-dim">
             No history
           </div>

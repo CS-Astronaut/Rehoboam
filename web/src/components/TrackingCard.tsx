@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { formatClock, formatTime, groupColor } from '../lib/format'
+import { Skeleton } from './Skeleton'
 import type { LiveState } from '../types'
 
 interface Props {
@@ -28,7 +29,20 @@ export function TrackingCard({ live, error, fetchedAt }: Props) {
   if (!live) {
     return (
       <Card>
-        <div className="h-full" />
+        <div className="flex h-full flex-col justify-between gap-4">
+          <div className="space-y-2">
+            <Skeleton className="h-3 w-28 rounded" />
+            <Skeleton className="h-6 w-3/4 rounded" />
+            <Skeleton className="h-4 w-16 rounded-full" />
+          </div>
+          <div className="flex items-end justify-between gap-4">
+            <Skeleton className="h-10 w-32 rounded" />
+            <div className="space-y-1 text-right">
+              <Skeleton className="h-3 w-20 rounded" />
+              <Skeleton className="h-6 w-24 rounded" />
+            </div>
+          </div>
+        </div>
       </Card>
     )
   }

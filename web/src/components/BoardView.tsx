@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { useVisibleGroups } from '../hooks/useVisibleGroups'
 import { formatDuration, groupColor } from '../lib/format'
+import { Skeleton } from './Skeleton'
 import type { Board, BoardTask, Group } from '../types'
 import { Card } from './TrackingCard'
 
@@ -432,7 +433,17 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
     return (
       <Card>
         <h2 className="mb-3 text-xs font-semibold tracking-widest text-dim uppercase">Board</h2>
-        <div className="h-24" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="rounded-lg border border-line p-3">
+              <div className="mb-3 flex items-center gap-2">
+                <Skeleton className="h-2 w-2 rounded-full" />
+                <Skeleton className="h-3 w-20 rounded" />
+              </div>
+              <Skeleton className="h-4 w-full rounded" rows={3} gap="gap-2" />
+            </div>
+          ))}
+        </div>
       </Card>
     )
   }

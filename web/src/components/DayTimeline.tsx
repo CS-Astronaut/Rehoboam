@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { usePolling } from '../hooks/usePolling'
 import { api } from '../api'
 import { dayLabel, formatDuration, formatTime, groupColor } from '../lib/format'
+import { Skeleton } from './Skeleton'
 import type { DayDetail } from '../types'
 import { Card } from './TrackingCard'
 import { MiniCalendar } from './MiniCalendar'
@@ -124,7 +125,16 @@ export function DayTimeline() {
       {/* ── body (fixed floor height so day switches never jump) ───── */}
       <div className="min-h-[190px]">
         {!detail ? (
-          <div className="h-full rounded-lg bg-panel-hover/40" />
+          <div className="mt-4 grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2">
+            <div className="space-y-2">
+              <Skeleton className="h-3 w-24 rounded" />
+              <Skeleton className="h-4 w-full rounded" rows={4} gap="gap-2" />
+            </div>
+            <div className="space-y-2">
+              <Skeleton className="h-3 w-24 rounded" />
+              <Skeleton className="h-4 w-full rounded" rows={3} gap="gap-2" />
+            </div>
+          </div>
         ) : detail.total_seconds === 0 && detail.completed.length === 0 ? (
           <p className="flex h-full items-center justify-center text-sm text-dim">
             Nothing tracked or completed on {dayLabel(detail.date).toLowerCase()}.

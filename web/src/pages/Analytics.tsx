@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { api } from '../api'
 import { usePolling } from '../hooks/usePolling'
 import { Card } from '../components/TrackingCard'
+import { Skeleton } from '../components/Skeleton'
 import { syncGroupColors } from '../lib/format'
 import { CumulativeStack } from '../components/analytics/CumulativeStack'
 import { GroupBalance } from '../components/analytics/GroupBalance'
@@ -71,12 +72,31 @@ export function Analytics() {
       )}
 
       {!data ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {[0, 1, 2].map((i) => (
-            <Card key={i}>
-              <div className="h-[200px] rounded-lg bg-panel-hover/40" />
-            </Card>
-          ))}
+        <div className="space-y-4">
+          {/* KPI strip skeleton */}
+          <Card>
+            <div className="flex gap-4">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="flex-1 space-y-1.5">
+                  <Skeleton className="h-3 w-16 rounded" />
+                  <Skeleton className="h-7 w-full rounded" />
+                </div>
+              ))}
+            </div>
+          </Card>
+          {/* charts skeleton */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {[0, 1].map((i) => (
+              <Card key={i}>
+                <Skeleton className="h-3 w-32 rounded" />
+                <Skeleton className="mt-3 h-[200px] w-full rounded-lg" />
+              </Card>
+            ))}
+          </div>
+          <Card>
+            <Skeleton className="h-3 w-32 rounded" />
+            <Skeleton className="mt-3 h-[160px] w-full rounded-lg" />
+          </Card>
         </div>
       ) : (
         <>
