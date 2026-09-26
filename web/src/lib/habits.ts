@@ -30,20 +30,28 @@ export function nextColor(habits: Habit[]): string {
 }
 
 export function today(): string {
-  return new Date().toISOString().slice(0, 10)
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
 
 /** Current streak (consecutive days ending today or yesterday) */
 export function streak(completions: Completions, type: HabitType, target = 1): number {
   const t = today()
   let count = 0
-  let d = new Date(t)
+  // build date from parts to avoid timezone shift on parse
+  const [y, m, day] = t.split('-').map(Number)
+  const d = new Date(y, m - 1, day)
+  
   // allow yesterday as the "current" day boundary
   const val = completions[t]
   const hitToday = type === 'boolean' ? !!val : (val as number) >= target
   if (!hitToday) d.setDate(d.getDate() - 1)
+  
   while (true) {
-    const key = d.toISOString().slice(0, 10)
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     const v = completions[key]
     const hit = type === 'boolean' ? !!v : (v as number) >= target
     if (!hit) break
