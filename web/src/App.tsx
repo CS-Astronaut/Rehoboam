@@ -9,11 +9,12 @@ import { TrackingCard } from './components/TrackingCard'
 import { usePolling } from './hooks/usePolling'
 import { formatClock, syncGroupColors } from './lib/format'
 import { Analytics } from './pages/Analytics'
+import { Habits } from './pages/Habits'
 
 const LIVE_MS = 1000
 const SLOW_MS = 20000
 
-type Tab = 'overview' | 'analytics'
+type Tab = 'overview' | 'analytics' | 'habits'
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('overview')
@@ -36,7 +37,7 @@ export default function App() {
           REHOBOAM
         </h1>
         <div className="ml-6 flex items-center gap-1">
-          {(['overview', 'analytics'] as Tab[]).map((t) => (
+          {(['overview', 'analytics', 'habits'] as Tab[]).map((t) => (
             <button
               key={t}
               type="button"
@@ -71,6 +72,8 @@ export default function App() {
 
       {tab === 'analytics' ? (
         <Analytics />
+      ) : tab === 'habits' ? (
+        <Habits />
       ) : (
         <main className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <TrackingCard
