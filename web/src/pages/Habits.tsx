@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Card } from '../components/TrackingCard'
+import { api } from '../api'
+import { usePolling } from '../hooks/usePolling'
 import {
-  addHabit,
-  deleteHabit,
-  loadCompletions,
-  loadHabits,
-  setCompletion,
+  nextColor,
   streak,
   today,
   totalDone,
@@ -13,12 +11,9 @@ import {
   type Habit,
   type HabitType,
 } from '../lib/habits'
+import { Skeleton } from '../components/Skeleton'
 
 // ─── tiny re-render trigger ───────────────────────────────────────────────────
-function useForceUpdate() {
-  const [, set] = useState(0)
-  return () => set((x) => x + 1)
-}
 
 // ─── Heatmap ─────────────────────────────────────────────────────────────────
 const DAY_LABELS = ['Sat', '', 'Mon', '', 'Wed', '', 'Fri']
@@ -34,16 +29,10 @@ function intensity(value: boolean | number | undefined, type: HabitType, target:
   return 1
 }
 
-/**
- * Build columns (Sat→Fri) for a given year-month.
- * Pads with '' before the first Saturday and after the last day.
- * Returns an array of 7-cell columns.
- */
 function buildMonthCols(year: number, month: number): (string | '')[][] {
   const daysInMonth = new Date(year, month + 1, 0).getDate()
-  // day-of-week of the 1st; shift so Sat=0
-  const firstDow = new Date(year, month, 1).getDay() // 0=Sun…6=Sat
-  const satOffset = firstDow === 6 ? 0 : firstDow + 1 // cells before day 1 in col 0
+  const firstDow = new Date(year, month, 1).getDay()
+  const satOffset = firstDow === 6 ? 0 : firstDow + 1
 
   const cells: (string | '')[] = [
     ...Array(satOffset).fill(''),
@@ -52,7 +41,6 @@ function buildMonthCols(year: number, month: number): (string | '')[][] {
       return `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
     }),
   ]
-  // pad to full weeks
   while (cells.length % 7 !== 0) cells.push('')
 
   const cols: (string | '')[][] = []
@@ -63,9 +51,7 @@ function buildMonthCols(year: number, month: number): (string | '')[][] {
 function Heatmap({ habit, completions }: { habit: Habit; completions: Completions }) {
   const target = habit.target ?? 1
   const cssColor = `var(${habit.color})`
-
   const now = new Date()
-  // monthOffset: 0 = current month, -1 = last month, etc.
   const [offset, setOffset] = useState(0)
 
   const viewDate = new Date(now.getFullYear(), now.getMonth() + offset, 1)
@@ -79,7 +65,6 @@ function Heatmap({ habit, completions }: { habit: Habit; completions: Completion
 
   return (
     <div className="space-y-2">
-      {/* nav row */}
       <div className="flex items-center gap-1">
         <button
           type="button"
@@ -107,9 +92,7 @@ function Heatmap({ habit, completions }: { habit: Habit; completions: Completion
         </button>
       </div>
 
-      {/* grid */}
       <div className="flex gap-[3px]">
-        {/* day labels */}
         <div className="mr-1 flex flex-col gap-[3px]">
           {DAY_LABELS.map((l, i) => (
             <div key={i} className="h-[10px] text-[9px] leading-[10px] text-dim">
@@ -120,9 +103,7 @@ function Heatmap({ habit, completions }: { habit: Habit; completions: Completion
         {cols.map((week, ci) => (
           <div key={ci} className="flex flex-col gap-[3px]">
             {week.map((date, ri) => {
-              if (!date) {
-                return <div key={ri} className="h-[10px] w-[10px]" />
-              }
+              if (!date) return <div key={ri} className="h-[10px] w-[10px]" />
               const val = completions[date]
               const lvl = intensity(val, habit.type, target)
               const isFuture = date > t
@@ -149,18 +130,26 @@ function Heatmap({ habit, completions }: { habit: Habit; completions: Completion
   )
 }
 
-// ─── Add Habit Form ───────────────────────────────────────────────────────────
-function AddHabitForm({ onAdd }: { onAdd: () => void }) {
+function AddHabitForm({ habits, onAdd }: { habits: Habit[]; onAdd: () => void }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [type, setType] = useState<HabitType>('boolean')
   const [unit, setUnit] = useState('')
   const [target, setTarget] = useState('1')
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!name.trim()) return
-    addHabit(name.trim(), type, unit.trim() || undefined, type === 'quantity' ? Number(target) : undefined)
+    const habit = {
+      id: crypto.randomUUID(),
+      name: name.trim(),
+      type,
+      unit: type === 'quantity' ? unit.trim() || undefined : undefined,
+      target: type === 'quantity' ? Number(target) : undefined,
+      color: nextColor(habits),
+      createdAt: today(),
+    }
+    await api.addHabit(habit)
     setName(''); setUnit(''); setTarget('1'); setType('boolean'); setOpen(false)
     onAdd()
   }
@@ -240,11 +229,11 @@ function AddHabitForm({ onAdd }: { onAdd: () => void }) {
   )
 }
 
-// ─── Habit Card ───────────────────────────────────────────────────────────────
-function HabitCard({ habit, onDelete, onUpdate }: { habit: Habit; onDelete: () => void; onUpdate: () => void }) {
-  const [completions, setCompletions] = useState<Completions>(() => loadCompletions(habit.id))
+function HabitCard({ habit, onDelete, allCompletions, refreshData }: { habit: Habit; onDelete: () => void; allCompletions: Record<string, Completions>; refreshData: () => void }) {
   const [qtyInput, setQtyInput] = useState('')
   const [showDelete, setShowDelete] = useState(false)
+  const completions = allCompletions[habit.id] || {}
+
   const t = today()
   const todayVal = completions[t]
   const target = habit.target ?? 1
@@ -252,34 +241,27 @@ function HabitCard({ habit, onDelete, onUpdate }: { habit: Habit; onDelete: () =
   const total = totalDone(completions, habit.type, target)
   const cssColor = `var(${habit.color})`
 
-  function refresh() {
-    setCompletions(loadCompletions(habit.id))
-  }
-
-  function toggleToday() {
+  async function toggleToday() {
     const next = habit.type === 'boolean' ? !todayVal : 0
-    setCompletion(habit.id, t, next as boolean | number)
-    refresh()
-    onUpdate()
+    await api.setCompletion(habit.id, t, next ? 1 : null)
+    refreshData()
   }
 
-  function submitQty(e: React.FormEvent) {
+  async function submitQty(e: React.FormEvent) {
     e.preventDefault()
     const n = Number(qtyInput)
     if (isNaN(n) || n < 0) return
-    setCompletion(habit.id, t, n)
+    await api.setCompletion(habit.id, t, n)
     setQtyInput('')
-    refresh()
-    onUpdate()
+    refreshData()
   }
 
   const isDoneToday =
     habit.type === 'boolean' ? !!todayVal : (todayVal as number) >= target
 
   return (
-    <Card className="!p-3 w-fit">
+    <Card className="!p-3 min-w-72 max-w-sm flex-1">
       <div className="space-y-2">
-        {/* single header line: dot · name · target · [streak · total · ×] */}
         <div className="flex items-center gap-2">
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: cssColor }} />
           <span className="text-xs font-medium text-fg">{habit.name}</span>
@@ -303,14 +285,12 @@ function HabitCard({ habit, onDelete, onUpdate }: { habit: Habit; onDelete: () =
         {showDelete && (
           <div className="flex items-center gap-2 rounded border border-red/30 bg-red/5 px-2 py-1.5">
             <span className="flex-1 text-[10px] text-red">Delete "{habit.name}"?</span>
-            <button type="button" onClick={() => { deleteHabit(habit.id); onDelete() }} className="text-[10px] font-medium text-red hover:underline">Delete</button>
+            <button type="button" onClick={async () => { await api.deleteHabit(habit.id); onDelete() }} className="text-[10px] font-medium text-red hover:underline">Delete</button>
             <button type="button" onClick={() => setShowDelete(false)} className="text-[10px] text-dim hover:text-fg">Cancel</button>
           </div>
         )}
 
-        {/* check-in button inline with heatmap nav */}
         <div className="flex items-start gap-3">
-          {/* check-in */}
           {habit.type === 'boolean' ? (
             <button
               type="button"
@@ -344,7 +324,6 @@ function HabitCard({ habit, onDelete, onUpdate }: { habit: Habit; onDelete: () =
             </form>
           )}
 
-          {/* heatmap */}
           <div className="min-w-0">
             <Heatmap habit={habit} completions={completions} />
           </div>
@@ -354,38 +333,63 @@ function HabitCard({ habit, onDelete, onUpdate }: { habit: Habit; onDelete: () =
   )
 }
 
-// ─── Page ─────────────────────────────────────────────────────────────────────
 export function Habits() {
-  const forceUpdate = useForceUpdate()
-  const [habits, setHabits] = useState<Habit[]>(() => loadHabits())
+  const { data: habits, refresh, error } = usePolling(api.habits, 60000)
+  const [completions, setCompletions] = useState<Record<string, Completions>>({})
 
-  const refresh = useCallback(() => {
-    setHabits(loadHabits())
-  }, [])
-
-  // listen for changes from other tabs
   useEffect(() => {
-    const handler = (e: StorageEvent) => {
-      if (e.key?.startsWith('rh:')) refresh()
+    if (!habits) return
+    Promise.all(habits.map(h => api.completions(h.id))).then((results) => {
+      const map: Record<string, Completions> = {}
+      habits.forEach((h, i) => { map[h.id] = results[i] })
+      setCompletions(map)
+    })
+  }, [habits])
+
+  const refreshAll = useCallback(() => {
+    refresh()
+    if (habits) {
+        Promise.all(habits.map(h => api.completions(h.id))).then((results) => {
+            const map: Record<string, Completions> = {}
+            habits.forEach((h, i) => { map[h.id] = results[i] })
+            setCompletions(map)
+        })
     }
-    window.addEventListener('storage', handler)
-    return () => window.removeEventListener('storage', handler)
-  }, [refresh])
+  }, [refresh, habits])
+
+  if (error) {
+    return <div className="text-sm text-red">Failed to load habits: {error}</div>
+  }
+
+  if (!habits) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-4 w-32 rounded" />
+        <div className="flex flex-wrap gap-3">
+            {[0, 1].map((i) => (
+                <Card key={i} className="!p-3 min-w-72 max-w-sm flex-1">
+                    <Skeleton className="h-4 w-32 rounded mb-4" />
+                    <Skeleton className="h-[100px] w-full rounded" />
+                </Card>
+            ))}
+        </div>
+      </div>
+    )
+  }
+
+  const doneToday = habits.filter((h) => {
+    const c = completions[h.id] || {}
+    const t = today()
+    const v = c[t]
+    return h.type === 'boolean' ? !!v : (v as number) >= (h.target ?? 1)
+  }).length
 
   return (
     <div className="space-y-4">
-      {/* summary strip */}
       {habits.length > 0 && (
         <div className="flex gap-4 text-xs text-dim">
           <span>{habits.length} habit{habits.length !== 1 ? 's' : ''}</span>
-          <span>
-            {habits.filter((h) => {
-              const c = loadCompletions(h.id)
-              const t = today()
-              const v = c[t]
-              return h.type === 'boolean' ? !!v : (v as number) >= (h.target ?? 1)
-            }).length} done today
-          </span>
+          <span>{doneToday} done today</span>
         </div>
       )}
 
@@ -402,13 +406,14 @@ export function Habits() {
           <HabitCard
             key={h.id}
             habit={h}
-            onDelete={refresh}
-            onUpdate={() => { forceUpdate(); refresh() }}
+            onDelete={refreshAll}
+            allCompletions={completions}
+            refreshData={refreshAll}
           />
         ))}
       </div>
 
-      <AddHabitForm onAdd={refresh} />
+      <AddHabitForm habits={habits} onAdd={refreshAll} />
     </div>
   )
 }

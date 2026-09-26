@@ -43,4 +43,14 @@ export const api = {
     post<{ ok: boolean }>('/api/tasks/postpone', { ids }),
   unpostponeTasks: (ids: number[]) =>
     post<{ ok: boolean }>('/api/tasks/unpostpone', { ids }),
+
+  // Habits
+  habits: () => get<any[]>('/api/habits'),
+  addHabit: (habit: any) => post<{ status: string }>('/api/habits', habit),
+  deleteHabit: (id: string) =>
+    fetch(`/api/habits/${id}`, { method: 'DELETE' }).then((r) => r.json()),
+  completions: (habitId: string) =>
+    get<Record<string, number>>(`/api/habits/${habitId}/completions`),
+  setCompletion: (habitId: string, date: string, value: number | null) =>
+    post<{ status: string }>(`/api/habits/${habitId}/completions/${date}`, { value }),
 }

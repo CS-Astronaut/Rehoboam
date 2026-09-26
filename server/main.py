@@ -65,6 +65,40 @@ STARTED_AT_TTL = 10  # seconds to cache the timew export used for started_at
 
 app = FastAPI(title="rehoboam-front API", docs_url="/api/docs")
 
+HABITS_DB_PATH = os.path.expanduser("~/.config/rehoboam/habits.db")
+
+def _init_habits_db():
+    os.makedirs(os.path.dirname(HABITS_DB_PATH), exist_ok=True)
+    with sqlite3.connect(HABITS_DB_PATH) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS habits (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                type TEXT NOT NULL,
+                unit TEXT,
+                target REAL,
+                color TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS habit_completions (
+                habit_id TEXT NOT NULL,
+                date TEXT NOT NULL,
+                value REAL NOT NULL,
+                PRIMARY KEY (habit_id, date)
+            )
+        """)
+        conn.commit()
+
+_init_habits_db()
+
+def _habits_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(HABITS_DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
@@ -1132,3 +1166,80 @@ def get_summary(
         "unmatched_seconds": int(unmatched),
         "tasks": [dict(r) for r in rows],
     }
+
+# ---------------------------------------------------------------------------
+# Habits API
+# ---------------------------------------------------------------------------
+
+class HabitCreate(BaseModel):
+    id: str
+    name: str
+    type: str
+    unit: Optional[str] = None
+    target: Optional[float] = None
+    color: str
+    createdAt: str
+
+class HabitCompletionSet(BaseModel):
+    value: Optional[float] = None
+
+@app.get("/api/habits")
+def get_habits():
+    with _habits_db() as conn:
+        rows = conn.execute("SELECT * FROM habits ORDER BY created_at ASC").fetchall()
+        return [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "type": r["type"],
+                "unit": r["unit"],
+                "target": r["target"],
+                "color": r["color"],
+                "createdAt": r["created_at"]
+            }
+            for r in rows
+        ]
+
+@app.post("/api/habits")
+def add_habit(req: HabitCreate):
+    with _habits_db() as conn:
+        conn.execute("""
+            INSERT INTO habits (id, name, type, unit, target, color, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (req.id, req.name, req.type, req.unit, req.target, req.color, req.createdAt))
+        conn.commit()
+    return {"status": "ok"}
+
+@app.delete("/api/habits/{habit_id}")
+def delete_habit(habit_id: str):
+    with _habits_db() as conn:
+        conn.execute("DELETE FROM habits WHERE id = ?", (habit_id,))
+        conn.execute("DELETE FROM habit_completions WHERE habit_id = ?", (habit_id,))
+        conn.commit()
+    return {"status": "ok"}
+
+@app.get("/api/habits/{habit_id}/completions")
+def get_habit_completions(habit_id: str):
+    with _habits_db() as conn:
+        rows = conn.execute(
+            "SELECT date, value FROM habit_completions WHERE habit_id = ?",
+            (habit_id,)
+        ).fetchall()
+        return {r["date"]: r["value"] for r in rows}
+
+@app.post("/api/habits/{habit_id}/completions/{date}")
+def set_habit_completion(habit_id: str, date: str, req: HabitCompletionSet):
+    with _habits_db() as conn:
+        if req.value is None or req.value == 0:
+            conn.execute(
+                "DELETE FROM habit_completions WHERE habit_id = ? AND date = ?",
+                (habit_id, date)
+            )
+        else:
+            conn.execute("""
+                INSERT INTO habit_completions (habit_id, date, value)
+                VALUES (?, ?, ?)
+                ON CONFLICT(habit_id, date) DO UPDATE SET value=excluded.value
+            """, (habit_id, date, req.value))
+        conn.commit()
+    return {"status": "ok"}
