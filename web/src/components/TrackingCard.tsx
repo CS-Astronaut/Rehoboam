@@ -54,7 +54,7 @@ export function TrackingCard({ live, error, fetchedAt }: Props) {
                 {active.description}
               </p>
             ) : (
-              <p className="mt-2 text-lg text-dim">Not tracking</p>
+              <p className="mt-2 text-lg text-dim">Pick a task in the TUI or widget</p>
             )}
             {active && (
               <span

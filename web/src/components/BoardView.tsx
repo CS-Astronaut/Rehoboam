@@ -467,13 +467,9 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          title="click to select · ctrl/cmd-click to multi-select · shift-click for range · drag to move"
-          className="ml-auto shrink-0 rounded border border-line/50 px-1.5 text-[10px] text-dim transition-colors hover:border-dim hover:text-fg"
-        >
-          ?
-        </button>
+        <span className="ml-auto shrink-0 text-[10px] text-dim">
+          click to select · ctrl/cmd-click to multi-select · shift-click for range · drag to move
+        </span>
       </div>
 
       {selection.size > 0 && (
@@ -581,7 +577,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
           onDrop={(e) => handleDrop(POSTPONED, e)}
           header={
             <div className="mb-2 flex items-center gap-2">
-              <span className="text-sm font-semibold text-yellow">⏸</span>
+              <span className="text-sm text-yellow">⏳</span>
               <span className="truncate text-sm font-semibold">postponed</span>
               <span className="ml-auto text-xs text-dim">{postponedTasks.length}</span>
             </div>
@@ -622,7 +618,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
               <span className="text-sm font-semibold text-green">✓</span>
               <span className="ml-auto text-xs text-dim">{doneTasks.length}</span>
             </div>
-            <ul className="max-h-[28rem] space-y-1 overflow-y-auto pr-1">
+            <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
               {doneTasks.map((t) => (
                 <li key={t.id} title={t.description} className="px-1 py-0.5">
                   <p className="line-clamp-1 text-xs text-dim line-through">
@@ -712,7 +708,7 @@ function Column({
       {muted ? (
         children
       ) : (
-        <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto pr-1">{children}</ul>
+        <ul className="max-h-72 space-y-1.5 overflow-y-auto pr-1">{children}</ul>
       )}
     </div>
   )

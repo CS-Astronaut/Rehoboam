@@ -54,7 +54,7 @@ export function Analytics() {
               onClick={() => setDays(r)}
               className={`rounded px-2.5 py-1 text-xs transition-colors ${
                 days === r
-                  ? 'border border-blue/40 bg-blue/20 font-semibold text-blue'
+                  ? 'bg-blue/20 font-semibold text-blue'
                   : 'text-dim hover:text-fg'
               }`}
             >

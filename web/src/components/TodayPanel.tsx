@@ -35,11 +35,6 @@ export function TodayPanel({ live }: Props) {
       <h2 className="text-xs font-semibold tracking-widest text-dim uppercase">
         Today by group
       </h2>
-      {live && live.today_total_seconds > 0 && (
-        <p className="mt-0.5 font-mono text-xs tabular-nums text-cyan">
-          {formatDuration(live.today_total_seconds)} total
-        </p>
-      )}
       {chartData.length === 0 ? (
         <div className="flex h-[180px] items-center justify-center text-sm text-dim">
           No tracked time today yet
