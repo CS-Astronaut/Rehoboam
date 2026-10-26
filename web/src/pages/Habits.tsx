@@ -12,6 +12,7 @@ import {
   type HabitType,
 } from '../lib/habits'
 import { Skeleton } from '../components/Skeleton'
+import { GardenScene } from '../components/garden/GardenScene'
 
 // ─── tiny re-render trigger ───────────────────────────────────────────────────
 
@@ -336,14 +337,23 @@ function HabitCard({ habit, onDelete, allCompletions, refreshData }: { habit: Ha
 export function Habits() {
   const { data: habits, refresh, error } = usePolling(api.habits, 60000)
   const [completions, setCompletions] = useState<Record<string, Completions>>({})
+  const [completionsReady, setCompletionsReady] = useState(false)
 
   useEffect(() => {
     if (!habits) return
-    Promise.all(habits.map(h => api.completions(h.id))).then((results) => {
-      const map: Record<string, Completions> = {}
-      habits.forEach((h, i) => { map[h.id] = results[i] })
-      setCompletions(map)
-    })
+    let alive = true
+    Promise.all(habits.map(h => api.completions(h.id)))
+      .then((results) => {
+        if (!alive) return
+        const map: Record<string, Completions> = {}
+        habits.forEach((h, i) => { map[h.id] = results[i] })
+        setCompletions(map)
+        setCompletionsReady(true)
+      })
+      .catch(() => {
+        if (alive) setCompletionsReady(true)
+      })
+    return () => { alive = false }
   }, [habits])
 
   const refreshAll = useCallback(() => {
@@ -353,6 +363,7 @@ export function Habits() {
             const map: Record<string, Completions> = {}
             habits.forEach((h, i) => { map[h.id] = results[i] })
             setCompletions(map)
+            setCompletionsReady(true)
         })
     }
   }, [refresh, habits])
@@ -386,10 +397,16 @@ export function Habits() {
 
   return (
     <div className="space-y-4">
+      {completionsReady && <GardenScene habits={habits} completions={completions} />}
+
       {habits.length > 0 && (
-        <div className="flex gap-4 text-xs text-dim">
-          <span>{habits.length} habit{habits.length !== 1 ? 's' : ''}</span>
-          <span>{doneToday} done today</span>
+        <div className="flex gap-2 text-xs">
+          <span className="rounded-full border border-line bg-panel px-2.5 py-1 text-dim">
+            {habits.length} habit{habits.length !== 1 ? 's' : ''}
+          </span>
+          <span className="rounded-full border border-green/40 bg-green/10 px-2.5 py-1 font-medium text-green">
+            {doneToday} done today
+          </span>
         </div>
       )}
 
