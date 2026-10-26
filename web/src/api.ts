@@ -1,5 +1,4 @@
 import type {
-  AnalyticsBundle,
   Board,
   DayDetail,
   History,
@@ -27,7 +26,6 @@ export const api = {
   board: () => get<Board>('/api/board'),
   history: (days: number) => get<History>(`/api/history?days=${days}`),
   day: (date: string) => get<DayDetail>(`/api/day?date=${date}`),
-  analytics: (days: number) => get<AnalyticsBundle>(`/api/analytics?days=${days}`),
   addTask: (groupName: string, description: string) =>
     post<{ ok: boolean; task_id: number }>('/api/tasks', {
       group_name: groupName,

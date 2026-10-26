@@ -1,7 +1,7 @@
 <h1 align="center">REHOBOAM DASHBOARD</h1>
 
 <p align="center">
-<b>A web cockpit for the octopus-armed task board — live tracking, a kanban board, and analytics over the same SQLite brain.</b>
+<b>A web cockpit for the octopus-armed task board — live tracking, a kanban board, and habits over the same SQLite brain.</b>
 </p>
 
 <p align="center">
@@ -21,10 +21,10 @@ Screenshot placeholder — drop an image into assets/ and uncomment:
 The third face of the
 [Rehoboam](https://github.com/CS-Astronaut/Rehoboam) suite. Where the TUI owns
 the terminal and *HAL-Octopus* lives in the Plasma panel, this dashboard puts
-the whole board in a browser: a live tracking cockpit, a full kanban board with
-multi-select bulk operations, and an analytics page computed from every
-interval ever imported. There is no second database and no sync step — both the
-TUI and this dashboard talk to the same `rehoboam_db.py` and the same SQLite
+the whole board in a browser: a live tracking cockpit and a full kanban board
+with multi-select bulk operations. There is no second database and no sync
+step — both the TUI and this dashboard talk to the same `rehoboam_db.py` and
+the same SQLite
 file, so a task moved in the terminal is moved here on the next poll.
 
 ---
@@ -45,11 +45,6 @@ file, so a task moved in the terminal is moved here on the next poll.
   (24 hour cells per day) plus a rolling 180-day history chart.
 - 🕐 **Day timeline** — everything that happened on one local calendar day,
   including unmatched intervals and completed tasks.
-- 📊 **Analytics page** — KPI strip (totals, daily average, active days,
-  sessions, streak), hour-of-day and day-of-week profiles, punch card, task
-  leaderboard, group balance vs. previous window, momentum, cumulative stack,
-  and auto-generated narrative highlights (unmatched share, quiet days,
-  neglected groups, spike days).
 
 ## Tech stack
 
@@ -142,7 +137,6 @@ forwards `/api` to port 8321 — the frontend uses relative paths exclusively.
 | `/api/board` | GET | Groups + all tasks with tracked totals and postpone timestamps (20 s poll) |
 | `/api/history?days=` | GET | Per-day totals for the history chart / heatmap (≤ 365) |
 | `/api/day?date=` | GET | One local calendar day: tracked intervals, completed tasks |
-| `/api/analytics?days=` | GET | KPIs, profiles, punch card, leaderboard, balance, highlights (≤ 365) |
 | `/api/summary?from=&to=` | GET | Per-task totals for a date range |
 | `/api/tasks` | POST | Create `{group_name, description}` |
 | `/api/tasks/move` | POST | Batch move `{ids, group_name}` — dropping postponed tasks rescues them |
@@ -157,7 +151,7 @@ Rehoboam-Dashboard/
 ├── dev.sh                    # uvicorn + vite dev servers, one command
 ├── package.json              # root scripts (dev / build / api / web)
 ├── server/
-│   ├── main.py               # FastAPI app: reads, mutations, analytics
+│   ├── main.py               # FastAPI app: reads and mutations
 │   └── requirements.txt
 └── web/
     ├── vite.config.ts        # /api proxy → 127.0.0.1:8321
@@ -172,8 +166,7 @@ Rehoboam-Dashboard/
         │   ├── Heatmap.tsx       # GitHub-style 7-day grid
         │   ├── HistoryChart.tsx  # 180-day totals
         │   ├── DayTimeline.tsx   # single-day detail
-        │   └── analytics/        # KPI strip, punch card, leaderboard, …
-        ├── pages/Analytics.tsx
+        ├── pages/Habits.tsx
         └── hooks/            # usePolling, useVisibleGroups
 ```
 
