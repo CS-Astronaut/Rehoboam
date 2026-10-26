@@ -29,6 +29,30 @@ body {
   color: var(--color-fg);
 }
 
+::selection {
+  background-color: color-mix(in srgb, var(--color-blue) 35%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-blue) 55%, transparent);
+  outline-offset: 1px;
+}
+
+::-webkit-scrollbar-corner {
+  background: var(--color-bg-deep);
+}
+
+/* horizontal board strip — slim track layered over the card background */
+.board-strip {
+  scrollbar-width: thin;
+}
+.board-strip::-webkit-scrollbar {
+  height: 8px;
+}
+.board-strip::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;

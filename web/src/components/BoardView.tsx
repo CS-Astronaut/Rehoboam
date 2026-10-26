@@ -433,17 +433,17 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
     return (
       <Card>
         <h2 className="mb-3 text-xs font-semibold tracking-widest text-dim uppercase">Board</h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="rounded-lg border border-line p-3">
-              <div className="mb-3 flex items-center gap-2">
-                <Skeleton className="h-2 w-2 rounded-full" />
-                <Skeleton className="h-3 w-20 rounded" />
-              </div>
-              <Skeleton className="h-4 w-full rounded" rows={3} gap="gap-2" />
+      <div className="mb-3 grid h-[26rem] grid-cols-1 items-stretch gap-3 overflow-hidden sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-full rounded-lg border border-line bg-bg-deep/40 p-3">
+            <div className="mb-3 flex items-center gap-2">
+              <Skeleton className="h-2 w-2 rounded-full" />
+              <Skeleton className="h-3 w-20 rounded" />
             </div>
-          ))}
-        </div>
+            <Skeleton className="h-4 w-full rounded" rows={3} gap="gap-2" />
+          </div>
+        ))}
+      </div>
       </Card>
     )
   }
@@ -528,7 +528,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
       )}
 
       <div
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+        className="board-strip flex h-[26rem] items-stretch gap-3 overflow-x-auto pb-2"
         onClick={clearSelection}
       >
         {columns.map(({ group, tasks }) => (
@@ -629,7 +629,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
               <span className="text-sm font-semibold text-green">✓</span>
               <span className="ml-auto text-xs text-dim">{doneTasks.length}</span>
             </div>
-            <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
+            <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
               {doneTasks.map((t) => (
                 <li key={t.id} title={t.description} className="px-1 py-0.5">
                   <p className="line-clamp-1 text-xs text-dim line-through">
@@ -684,7 +684,7 @@ function Column({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      className={`rounded-lg border p-3 transition-colors ${
+      className={`flex w-60 shrink-0 flex-col self-stretch rounded-lg border p-3 transition-colors ${
         highlight
           ? 'border-blue bg-blue/10'
           : muted
@@ -717,9 +717,9 @@ function Column({
         )
       )}
       {muted ? (
-        children
+        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       ) : (
-        <ul className="max-h-72 space-y-1.5 overflow-y-auto pr-1">{children}</ul>
+        <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">{children}</ul>
       )}
     </div>
   )
@@ -745,7 +745,7 @@ function TaskCard({
       className={`cursor-grab rounded-md border px-2.5 py-1.5 transition-colors select-none active:cursor-grabbing ${
         selected
           ? 'border-blue bg-blue/15'
-          : 'border-line/60 bg-panel hover:border-dim/50'
+          : 'border-line/60 bg-panel hover:border-dim/50 hover:bg-panel-hover/60'
       }`}
     >
       <p className="line-clamp-2 text-xs leading-snug text-fg/90">
