@@ -114,13 +114,19 @@ export function TrackingCard({ live, error, fetchedAt }: Props) {
 export function Card({
   children,
   className = '',
+  onMouseEnter,
+  onMouseLeave,
 }: {
   children: React.ReactNode
   className?: string
+  onMouseEnter?: () => void
+  onMouseLeave?: () => void
 }) {
   return (
     <section
       className={`rounded-xl border border-line bg-panel p-5 shadow-lg ${className}`}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
     >
       {children}
     </section>

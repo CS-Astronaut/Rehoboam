@@ -10,6 +10,7 @@ export interface Habit {
   target?: number     // target quantity per day
   color: string       // tailwind CSS var token, e.g. '--color-blue'
   createdAt: string   // ISO date string YYYY-MM-DD
+  plantSpecies?: string // optional: 'fern' | 'bellflower' | 'mushroom' | 'vine' | 'succulent'
 }
 
 // key: "YYYY-MM-DD", value: true | number
@@ -59,6 +60,40 @@ export function streak(completions: Completions, type: HabitType, target = 1): n
     d.setDate(d.getDate() - 1)
   }
   return count
+}
+
+/** Best streak ever (longest run of consecutive calendar days completed) */
+export function bestStreak(completions: Completions, type: HabitType, target = 1): number {
+  const hitDays = Array.from(
+    new Set(
+      Object.entries(completions)
+        .filter(([_, val]) => (type === 'boolean' ? !!val : (val as number) >= target))
+        .map(([dateStr]) => {
+          const [y, m, d] = dateStr.split('-').map(Number)
+          return Math.round(Date.UTC(y, m - 1, d) / 86400000)
+        }),
+    ),
+  ).sort((a, b) => a - b)
+
+  if (hitDays.length === 0) return 0
+
+  let maxStreak = 0
+  let currentRun = 0
+  let prevDay: number | null = null
+
+  for (const day of hitDays) {
+    if (prevDay !== null && day === prevDay + 1) {
+      currentRun++
+    } else {
+      currentRun = 1
+    }
+    if (currentRun > maxStreak) {
+      maxStreak = currentRun
+    }
+    prevDay = day
+  }
+
+  return maxStreak
 }
 
 /** Total completions ever */
