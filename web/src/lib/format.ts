@@ -93,10 +93,18 @@ export function formatTime(sqliteTs: string): string {
 export function dayKeyOf(sqliteTs: string): string {
   const d = new Date(sqliteTs.replace(' ', 'T') + 'Z')
   if (Number.isNaN(d.getTime())) return sqliteTs.slice(0, 10)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+  return dateToKey(d)
+}
+
+/** Local calendar date key 'YYYY-MM-DD' for a Date. */
+export function dateToKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Shift a local 'YYYY-MM-DD' key by n calendar days. */
+export function shiftDayKey(key: string, days: number): string {
+  const [y, m, d] = key.split('-').map(Number)
+  return dateToKey(new Date(y, m - 1, d + days))
 }
 
 /** 'Today' / 'Yesterday' / locale date for a local 'YYYY-MM-DD' key. */
@@ -105,7 +113,7 @@ export function dayLabel(key: string): string {
   const mk = (offsetDays: number) => {
     const d = new Date(today)
     d.setDate(d.getDate() - offsetDays)
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    return dateToKey(d)
   }
   if (key === mk(0)) return 'Today'
   if (key === mk(1)) return 'Yesterday'

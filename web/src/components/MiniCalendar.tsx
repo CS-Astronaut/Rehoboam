@@ -1,13 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { dateToKey } from '../lib/format'
 
 /** First weekday of a column — Saturday (JS getDay(): Sun=0 … Sat=6). */
 const WEEK_START = 6
 
 const WD_LABELS = ['Sa', 'Su', 'Mo', 'Tu', 'We', 'Th', 'Fr']
-
-function toKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 
 interface Props {
   /** selected date key 'YYYY-MM-DD' */
@@ -44,12 +41,12 @@ export function MiniCalendar({ value, onPick, onClose }: Props) {
     for (let i = lead; i > 0; i--) {
       const d = new Date(first)
       d.setDate(d.getDate() - i)
-      out.push({ key: toKey(d), day: d.getDate(), inMonth: false })
+      out.push({ key: dateToKey(d), day: d.getDate(), inMonth: false })
     }
     const last = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
     for (let d = 1; d <= last; d++) {
       out.push({
-        key: toKey(new Date(month.getFullYear(), month.getMonth(), d)),
+        key: dateToKey(new Date(month.getFullYear(), month.getMonth(), d)),
         day: d,
         inMonth: true,
       })
@@ -60,7 +57,7 @@ export function MiniCalendar({ value, onPick, onClose }: Props) {
     return out
   }, [month])
 
-  const todayKey = toKey(new Date())
+  const todayKey = dateToKey(new Date())
 
   return (
     <div
