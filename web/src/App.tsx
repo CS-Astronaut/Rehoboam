@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { BoardView } from './components/BoardView'
 import { DayTimeline } from './components/DayTimeline'
@@ -7,7 +7,7 @@ import { HistoryChart } from './components/HistoryChart'
 import { TodayPanel } from './components/TodayPanel'
 import { TrackingCard } from './components/TrackingCard'
 import { usePolling } from './hooks/usePolling'
-import { formatClock, syncGroupColors } from './lib/format'
+import { dateToKey, formatClock, syncGroupColors } from './lib/format'
 import { Habits } from './pages/Habits'
 
 const LIVE_MS = 1000
@@ -20,6 +20,14 @@ export default function App() {
   const live = usePolling(api.live, LIVE_MS)
   const board = usePolling(api.board, SLOW_MS)
   const history = usePolling(() => api.history(180), 60000)
+
+  // selected day for the day-detail card; heatmap clicks drive it
+  const [dayKey, setDayKey] = useState(() => dateToKey(new Date()))
+  const dayCardRef = useRef<HTMLDivElement>(null)
+  const handleDayClick = useCallback((key: string) => {
+    setDayKey(key)
+    dayCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [])
 
   const connected = live.error === null
   const activeTask = live.data?.tasks.find((t) => t.is_active)
@@ -35,15 +43,15 @@ export default function App() {
         <h1 className="font-mono text-sm font-bold tracking-[0.3em] text-blue">
           REHOBOAM
         </h1>
-        <div className="ml-6 flex items-center gap-1">
+        <div className="ml-6 flex items-center gap-0.5 rounded-lg border border-line bg-bg-deep/60 p-0.5">
           {(['overview', 'habits'] as Tab[]).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setTab(t)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
+              className={`rounded-md px-3 py-1 text-xs capitalize transition-colors ${
                 tab === t
-                  ? 'bg-blue/15 text-blue'
+                  ? 'bg-panel font-semibold text-blue'
                   : 'text-dim hover:text-fg'
               }`}
             >
@@ -80,16 +88,20 @@ export default function App() {
           />
           <TodayPanel live={live.data} />
           <HistoryChart history={history.data?.history ?? null} />
-          <Heatmap history={history.data?.history ?? null} />
+          <Heatmap
+            history={history.data?.history ?? null}
+            onDayClick={handleDayClick}
+          />
+          {/* day detail — sits above the board; heatmap days scroll it up */}
+          <div ref={dayCardRef} className="scroll-mt-24 lg:col-span-2">
+            <DayTimeline selected={dayKey} onSelect={setDayKey} />
+          </div>
           <div className="lg:col-span-2">
             <BoardView
               board={board.data}
               refreshBoard={board.refresh}
               activeTaskId={live.data?.active_task_id ?? null}
             />
-          </div>
-          <div className="lg:col-span-2">
-            <DayTimeline />
           </div>
         </main>
       )}

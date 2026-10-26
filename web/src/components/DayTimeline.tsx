@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { usePolling } from '../hooks/usePolling'
 import { api } from '../api'
-import { dayLabel, formatDuration, formatTime, groupColor } from '../lib/format'
+import { dayLabel, dateToKey, formatDuration, formatTime, groupColor, shiftDayKey } from '../lib/format'
 import { Skeleton } from './Skeleton'
 import type { DayDetail } from '../types'
 import { Card } from './TrackingCard'
@@ -9,21 +9,16 @@ import { MiniCalendar } from './MiniCalendar'
 
 const SLOW_MS = 20000
 
-function toKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+interface Props {
+  /** selected day key 'YYYY-MM-DD' (owned by the parent — driven by the heatmap) */
+  selected: string
+  onSelect: (key: string) => void
 }
 
-function shiftKey(key: string, days: number): string {
-  const [y, m, d] = key.split('-').map(Number)
-  const dt = new Date(y, m - 1, d + days)
-  return toKey(dt)
-}
-
-export function DayTimeline() {
-  const [selected, setSelected] = useState(() => toKey(new Date()))
+export function DayTimeline({ selected, onSelect }: Props) {
   const [calOpen, setCalOpen] = useState(false)
 
-  const isToday = selected === toKey(new Date())
+  const isToday = selected === dateToKey(new Date())
   // fresh ticks matter for today; past days barely change
   const day = usePolling(() => api.day(selected), isToday ? SLOW_MS : 600000, [selected])
 
@@ -51,7 +46,7 @@ export function DayTimeline() {
         <button
           type="button"
           aria-label="previous day"
-          onClick={() => setSelected(shiftKey(selected, -1))}
+          onClick={() => onSelect(shiftDayKey(selected, -1))}
           className="rounded-md border border-line px-2.5 py-1 text-sm text-dim transition-colors hover:border-blue/60 hover:text-blue"
         >
           ◀
@@ -73,7 +68,7 @@ export function DayTimeline() {
           type="button"
           aria-label="next day"
           disabled={isToday}
-          onClick={() => setSelected(shiftKey(selected, 1))}
+          onClick={() => onSelect(shiftDayKey(selected, 1))}
           className="rounded-md border border-line px-2.5 py-1 text-sm text-dim transition-colors enabled:hover:border-blue/60 enabled:hover:text-blue disabled:cursor-not-allowed disabled:opacity-30"
         >
           ▶
@@ -82,7 +77,7 @@ export function DayTimeline() {
         {!isToday && (
           <button
             type="button"
-            onClick={() => setSelected(toKey(new Date()))}
+            onClick={() => onSelect(dateToKey(new Date()))}
             className="absolute right-0 rounded-full border border-green/40 bg-green/10 px-2.5 py-0.5 text-xs font-medium text-green transition-opacity hover:opacity-80"
           >
             Today
@@ -93,7 +88,7 @@ export function DayTimeline() {
           <MiniCalendar
             value={selected}
             onPick={(key) => {
-              setSelected(key)
+              onSelect(key)
               setCalOpen(false)
             }}
             onClose={() => setCalOpen(false)}
