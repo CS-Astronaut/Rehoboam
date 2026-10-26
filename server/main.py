@@ -89,6 +89,11 @@ def _init_habits_db():
                 PRIMARY KEY (habit_id, date)
             )
         """)
+        # Migrations — safe to run on every start
+        try:
+            conn.execute("ALTER TABLE habits ADD COLUMN plant_species TEXT")
+        except Exception:
+            pass  # column already exists
         conn.commit()
 
 _init_habits_db()
@@ -749,6 +754,7 @@ class HabitCreate(BaseModel):
     target: Optional[float] = None
     color: str
     createdAt: str
+    plantSpecies: Optional[str] = None
 
 class HabitCompletionSet(BaseModel):
     value: Optional[float] = None
@@ -765,7 +771,8 @@ def get_habits():
                 "unit": r["unit"],
                 "target": r["target"],
                 "color": r["color"],
-                "createdAt": r["created_at"]
+                "createdAt": r["created_at"],
+                "plantSpecies": r["plant_species"],
             }
             for r in rows
         ]
@@ -774,9 +781,9 @@ def get_habits():
 def add_habit(req: HabitCreate):
     with _habits_db() as conn:
         conn.execute("""
-            INSERT INTO habits (id, name, type, unit, target, color, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (req.id, req.name, req.type, req.unit, req.target, req.color, req.createdAt))
+            INSERT INTO habits (id, name, type, unit, target, color, created_at, plant_species)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (req.id, req.name, req.type, req.unit, req.target, req.color, req.createdAt, req.plantSpecies))
         conn.commit()
     return {"status": "ok"}
 
