@@ -8,12 +8,13 @@ import { TodayPanel } from './components/TodayPanel'
 import { TrackingCard } from './components/TrackingCard'
 import { usePolling } from './hooks/usePolling'
 import { dateToKey, formatClock, syncGroupColors } from './lib/format'
+import { Calendar } from './pages/Calendar'
 import { Habits } from './pages/Habits'
 
 const LIVE_MS = 1000
 const SLOW_MS = 20000
 
-type Tab = 'overview' | 'habits'
+type Tab = 'overview' | 'calendar' | 'habits'
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('overview')
@@ -44,7 +45,7 @@ export default function App() {
           REHOBOAM
         </h1>
         <div className="ml-6 flex items-center gap-0.5 rounded-lg border border-line bg-bg-deep/60 p-0.5">
-          {(['overview', 'habits'] as Tab[]).map((t) => (
+          {(['overview', 'calendar', 'habits'] as Tab[]).map((t) => (
             <button
               key={t}
               type="button"
@@ -79,6 +80,8 @@ export default function App() {
 
       {tab === 'habits' ? (
         <Habits />
+      ) : tab === 'calendar' ? (
+        <Calendar />
       ) : (
         <main className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <TrackingCard

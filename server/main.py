@@ -20,7 +20,9 @@ import os
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -61,6 +63,14 @@ SNAPSHOT_MAX_AGE = 5  # seconds before the snapshot is considered stale
 # postpone_task but also by later description edits, so this sidecar is what
 # lets the board order the postponed stack by actual postpone time.
 POSTPONE_TS_FILE = os.path.expanduser("~/.cache/rehoboam_postponed.json")
+# calendar-independent sidecar (no SQLite schema changes). Lives beside the
+# postpone sidecar; task blocks, schemas, countdown timers, and the quote are
+# kept here so the Calendar page never touches the board database directly.
+CALENDAR_SIDECAR_FILE = os.environ.get(
+    "REHOBOAM_CALENDAR_FILE",
+    os.path.expanduser("~/.cache/calendar_sidecar.json"),
+)
+_calendar_lock = threading.RLock()
 STARTED_AT_TTL = 10  # seconds to cache the timew export used for started_at
 
 app = FastAPI(title="rehoboam-front API", docs_url="/api/docs")
@@ -820,3 +830,714 @@ def set_habit_completion(habit_id: str, date: str, req: HabitCompletionSet):
             """, (habit_id, date, req.value))
         conn.commit()
     return {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# Calendar API — atomic JSON sidecar, intentionally independent of TimeWarrior
+# ---------------------------------------------------------------------------
+
+
+class CalendarBlockCreate(BaseModel):
+    date: str
+    start_time: str
+    end_date: Optional[str] = None
+    end_time: str
+    title: str = "(No title)"
+    notes: str = ""
+    group_name: str = "Calendar"
+    push_to_kanban: bool = False
+
+
+class CalendarBlockFromTaskCreate(BaseModel):
+    task_id: int
+    date: str
+    start_time: str
+    end_date: Optional[str] = None
+    end_time: str
+
+
+class CalendarBlockUpdate(BaseModel):
+    date: Optional[str] = None
+    start_time: Optional[str] = None
+    end_date: Optional[str] = None
+    end_time: Optional[str] = None
+    title: Optional[str] = None
+    notes: Optional[str] = None
+    group_name: Optional[str] = None
+    push_to_kanban: Optional[bool] = None
+
+
+class CalendarSchemaSave(BaseModel):
+    name: str
+    week_start: str
+    block_ids: list[str] = []
+
+
+class CalendarSchemaApply(BaseModel):
+    week_start: str
+
+
+class CalendarTimerCreate(BaseModel):
+    title: str
+    target_at: str
+    color: str = "#7aa2f7"
+
+
+class CalendarTimerUpdate(BaseModel):
+    title: Optional[str] = None
+    target_at: Optional[str] = None
+    color: Optional[str] = None
+
+
+class CalendarQuoteUpdate(BaseModel):
+    text: str = ""
+
+
+def _calendar_default() -> dict[str, Any]:
+    return {"blocks": [], "schemas": [], "timers": [], "quote": ""}
+
+
+def _load_calendar() -> dict[str, Any]:
+    try:
+        with open(CALENDAR_SIDECAR_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:
+        return _calendar_default()
+    if not isinstance(raw, dict):
+        return _calendar_default()
+    data = _calendar_default()
+    for key in ("blocks", "schemas", "timers", "quote"):
+        if key in raw:
+            data[key] = raw[key]
+    for key in ("blocks", "schemas", "timers"):
+        if not isinstance(data[key], list):
+            data[key] = []
+    if not isinstance(data["quote"], str):
+        data["quote"] = ""
+    return data
+
+
+def _save_calendar(data: dict[str, Any]) -> None:
+    directory = os.path.dirname(CALENDAR_SIDECAR_FILE) or "."
+    os.makedirs(directory, exist_ok=True)
+    tmp = CALENDAR_SIDECAR_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, CALENDAR_SIDECAR_FILE)
+
+
+def _calendar_date(value: Any) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(value))
+    except Exception:
+        return None
+
+
+def _require_calendar_date(value: Any) -> date:
+    parsed = _calendar_date(value)
+    if parsed is None:
+        raise HTTPException(status_code=422, detail=f"invalid date: {value!r}")
+    return parsed
+
+
+def _calendar_minutes(value: Any) -> int:
+    try:
+        raw = str(value).strip()
+        hours_text, minutes_text = raw.split(":")
+        hours = int(hours_text)
+        minutes = int(minutes_text)
+    except Exception:
+        raise HTTPException(status_code=422, detail=f"invalid time: {value!r}")
+    if (
+        hours < 0
+        or hours > 24
+        or minutes < 0
+        or minutes > 59
+        or (hours == 24 and minutes != 0)
+    ):
+        raise HTTPException(status_code=422, detail=f"invalid time: {value!r}")
+    return hours * 60 + minutes
+
+
+def _calendar_format_minutes(total: int) -> str:
+    if total >= 24 * 60:
+        return "24:00"
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _calendar_normalize_time(value: Any) -> str:
+    return _calendar_format_minutes(_calendar_minutes(value))
+
+
+def _calendar_block_end_date(block: dict[str, Any]) -> Optional[date]:
+    parsed = _calendar_date(block.get("end_date"))
+    if parsed is not None:
+        return parsed
+    return _calendar_date(block.get("date"))
+
+
+def _calendar_absolute_minutes(day: date, time_value: Any) -> int:
+    return day.toordinal() * 24 * 60 + _calendar_minutes(time_value)
+
+
+def _validate_calendar_span(
+    start_day: date, start_time: str, end_day: date, end_time: str
+) -> None:
+    if end_day < start_day:
+        raise HTTPException(
+            status_code=422,
+            detail="end_date must not be before date",
+        )
+    start = _calendar_absolute_minutes(start_day, start_time)
+    end = _calendar_absolute_minutes(end_day, end_time)
+    if end - start < 15:
+        raise HTTPException(
+            status_code=422,
+            detail="end must be at least 15 minutes after start",
+        )
+
+
+def _calendar_title(value: Any) -> str:
+    text = str(value or "").strip()
+    return text or "(No title)"
+
+
+def _calendar_group(value: Any) -> str:
+    text = str(value or "").strip()
+    return text or "Calendar"
+
+
+def _calendar_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _validate_iso_datetime(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        raise HTTPException(status_code=422, detail="target_at must not be empty")
+    try:
+        datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"invalid target_at: {raw!r}")
+    return raw
+
+
+def _new_calendar_block(
+    *,
+    block_date: date,
+    start_time: str,
+    end_time: str,
+    title: str,
+    notes: str,
+    group_name: str,
+    end_date: Optional[date] = None,
+    board_task_id: Optional[int] = None,
+) -> dict[str, Any]:
+    now = _calendar_now_iso()
+    return {
+        "id": uuid.uuid4().hex,
+        "date": block_date.isoformat(),
+        "start_time": start_time,
+        "end_date": (end_date or block_date).isoformat(),
+        "end_time": end_time,
+        "title": _calendar_title(title),
+        "notes": str(notes or ""),
+        "group_name": _calendar_group(group_name),
+        "board_task_id": board_task_id,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def _push_calendar_block_to_kanban(block: dict[str, Any]) -> None:
+    rehoboam_db.init_db()
+    task_id = rehoboam_db.add_task(
+        _calendar_group(block.get("group_name")),
+        _calendar_title(block.get("title")),
+    )
+    block["board_task_id"] = int(task_id)
+    _push_widget_snapshot()
+
+
+def _sync_calendar_block_to_kanban(block: dict[str, Any]) -> None:
+    try:
+        task_id = int(block.get("board_task_id"))
+    except (TypeError, ValueError):
+        return
+    with rehoboam_db.get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT t.description, g.name AS group_name "
+            "FROM tasks t JOIN groups g ON g.id = t.group_id "
+            "WHERE t.id = ? AND t.is_done = 0",
+            (task_id,),
+        ).fetchone()
+    if row is None:
+        return
+    if row["description"] != block.get("title"):
+        rehoboam_db.edit_task_text(task_id, _calendar_title(block.get("title")))
+    if row["group_name"] != _calendar_group(block.get("group_name")):
+        rehoboam_db.move_task(task_id, _calendar_group(block.get("group_name")))
+    _push_widget_snapshot()
+
+
+def _prune_calendar_blocks(data: dict[str, Any]) -> bool:
+    linked: set[int] = set()
+    for block in data["blocks"]:
+        if not isinstance(block, dict):
+            continue
+        value = block.get("board_task_id")
+        if value is None:
+            continue
+        try:
+            linked.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    if not linked:
+        return False
+    with _db() as conn:
+        rows = conn.execute("SELECT id FROM tasks WHERE is_done = 0").fetchall()
+    active = {int(row["id"]) for row in rows}
+    kept: list[dict[str, Any]] = []
+    for block in data["blocks"]:
+        if not isinstance(block, dict):
+            continue
+        value = block.get("board_task_id")
+        if value is None:
+            kept.append(block)
+            continue
+        try:
+            if int(value) in active:
+                kept.append(block)
+        except (TypeError, ValueError):
+            kept.append(block)
+    if len(kept) == len(data["blocks"]):
+        return False
+    data["blocks"] = kept
+    return True
+
+
+def _calendar_blocks_in_range(
+    blocks: list[dict[str, Any]], begin: date, end: date
+) -> list[dict[str, Any]]:
+    range_start = _calendar_absolute_minutes(begin, "00:00")
+    range_end = _calendar_absolute_minutes(end + timedelta(days=1), "00:00")
+    selected = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        block_day = _calendar_date(block.get("date"))
+        block_end_day = _calendar_block_end_date(block)
+        if block_day is None or block_end_day is None:
+            continue
+        try:
+            block_start = _calendar_absolute_minutes(
+                block_day, block.get("start_time")
+            )
+            block_end = _calendar_absolute_minutes(
+                block_end_day, block.get("end_time")
+            )
+        except HTTPException:
+            continue
+        if block_start < range_end and block_end > range_start:
+            selected.append(block)
+    return sorted(
+        selected,
+        key=lambda b: (
+            str(b.get("date", "")),
+            _calendar_minutes(b.get("start_time")),
+        ),
+    )
+
+
+def _find_calendar_block(
+    data: dict[str, Any], block_id: str
+) -> dict[str, Any]:
+    for block in data["blocks"]:
+        if isinstance(block, dict) and block.get("id") == block_id:
+            return block
+    raise HTTPException(status_code=404, detail=f"calendar block {block_id} not found")
+
+
+def _find_calendar_block_by_task(
+    data: dict[str, Any], task_id: int
+) -> Optional[dict[str, Any]]:
+    for block in data["blocks"]:
+        if not isinstance(block, dict):
+            continue
+        try:
+            if int(block.get("board_task_id")) == task_id:
+                return block
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+@app.get("/api/calendar")
+def get_calendar(
+    frm: Optional[date] = Query(default=None, alias="from"),
+    to: Optional[date] = Query(default=None, alias="to"),
+) -> dict:
+    end = to or datetime.now().date()
+    begin = frm or (end - timedelta(days=6))
+    with _calendar_lock:
+        data = _load_calendar()
+        if _prune_calendar_blocks(data):
+            _save_calendar(data)
+        blocks = _calendar_blocks_in_range(data["blocks"], begin, end)
+    return {
+        "blocks": blocks,
+        "schemas": data["schemas"],
+        "timers": data["timers"],
+        "quote": data["quote"],
+    }
+
+
+@app.post("/api/calendar/blocks")
+def create_calendar_block(body: CalendarBlockCreate) -> dict:
+    block_day = _require_calendar_date(body.date)
+    end_day = (
+        _require_calendar_date(body.end_date) if body.end_date else block_day
+    )
+    start_time = _calendar_normalize_time(body.start_time)
+    end_time = _calendar_normalize_time(body.end_time)
+    _validate_calendar_span(block_day, start_time, end_day, end_time)
+    with _calendar_lock:
+        data = _load_calendar()
+        block = _new_calendar_block(
+            block_date=block_day,
+            start_time=start_time,
+            end_date=end_day,
+            end_time=end_time,
+            title=body.title,
+            notes=body.notes,
+            group_name=body.group_name,
+        )
+        if body.push_to_kanban:
+            _push_calendar_block_to_kanban(block)
+        data["blocks"].append(block)
+        _save_calendar(data)
+    return {"block": block}
+
+
+@app.post("/api/calendar/blocks/from-task")
+def create_calendar_block_from_task(body: CalendarBlockFromTaskCreate) -> dict:
+    block_day = _require_calendar_date(body.date)
+    end_day = (
+        _require_calendar_date(body.end_date) if body.end_date else block_day
+    )
+    start_time = _calendar_normalize_time(body.start_time)
+    end_time = _calendar_normalize_time(body.end_time)
+    _validate_calendar_span(block_day, start_time, end_day, end_time)
+    with _calendar_lock:
+        with _db() as conn:
+            task = conn.execute(
+                "SELECT t.description, t.is_done, g.name AS group_name "
+                "FROM tasks t JOIN groups g ON g.id = t.group_id "
+                "WHERE t.id = ?",
+                (body.task_id,),
+            ).fetchone()
+        if task is None:
+            raise HTTPException(
+                status_code=404, detail=f"task {body.task_id} not found"
+            )
+        if task["is_done"]:
+            raise HTTPException(
+                status_code=409, detail=f"task {body.task_id} is already done"
+            )
+        data = _load_calendar()
+        block = _find_calendar_block_by_task(data, body.task_id)
+        created = block is None
+        if block is None:
+            block = _new_calendar_block(
+                block_date=block_day,
+                start_time=start_time,
+                end_date=end_day,
+                end_time=end_time,
+                title=task["description"],
+                notes="",
+                group_name=task["group_name"],
+                board_task_id=body.task_id,
+            )
+            data["blocks"].append(block)
+        else:
+            block["date"] = block_day.isoformat()
+            block["start_time"] = start_time
+            block["end_date"] = end_day.isoformat()
+            block["end_time"] = end_time
+            block["title"] = _calendar_title(task["description"])
+            block["group_name"] = _calendar_group(task["group_name"])
+            block["updated_at"] = _calendar_now_iso()
+        _save_calendar(data)
+    return {"block": block, "created": created}
+
+
+@app.put("/api/calendar/blocks/{block_id}")
+def update_calendar_block(block_id: str, body: CalendarBlockUpdate) -> dict:
+    fields = body.model_dump(exclude_unset=True)
+    with _calendar_lock:
+        data = _load_calendar()
+        block = _find_calendar_block(data, block_id)
+
+        old_day = _calendar_date(block.get("date"))
+        old_end_day = _calendar_block_end_date(block)
+        if "date" in fields:
+            new_day = _require_calendar_date(fields["date"])
+            if (
+                "end_date" not in fields
+                and old_day is not None
+                and old_end_day is not None
+            ):
+                block["end_date"] = (
+                    old_end_day + (new_day - old_day)
+                ).isoformat()
+            block["date"] = new_day.isoformat()
+        if "start_time" in fields:
+            block["start_time"] = _calendar_normalize_time(fields["start_time"])
+        if "end_date" in fields:
+            raw_end_day = fields["end_date"]
+            block["end_date"] = (
+                _require_calendar_date(raw_end_day).isoformat()
+                if raw_end_day
+                else str(block.get("date"))
+            )
+        if "end_time" in fields:
+            block["end_time"] = _calendar_normalize_time(fields["end_time"])
+        block_day = _require_calendar_date(block.get("date"))
+        block_end_day = _calendar_block_end_date(block)
+        if block_end_day is None:
+            block_end_day = block_day
+        _validate_calendar_span(
+            block_day,
+            block["start_time"],
+            block_end_day,
+            block["end_time"],
+        )
+
+        if "title" in fields:
+            block["title"] = _calendar_title(fields["title"])
+        if "notes" in fields:
+            block["notes"] = str(fields["notes"] or "")
+        if "group_name" in fields:
+            block["group_name"] = _calendar_group(fields["group_name"])
+
+        if fields.get("push_to_kanban") and block.get("board_task_id") is None:
+            _push_calendar_block_to_kanban(block)
+        elif block.get("board_task_id") is not None and (
+            "title" in fields or "group_name" in fields
+        ):
+            _sync_calendar_block_to_kanban(block)
+
+        block["updated_at"] = _calendar_now_iso()
+        _save_calendar(data)
+    return {"block": block}
+
+
+@app.delete("/api/calendar/blocks/{block_id}")
+def delete_calendar_block(block_id: str) -> dict:
+    with _calendar_lock:
+        data = _load_calendar()
+        _find_calendar_block(data, block_id)
+        data["blocks"] = [
+            block
+            for block in data["blocks"]
+            if not (isinstance(block, dict) and block.get("id") == block_id)
+        ]
+        _save_calendar(data)
+    return {"ok": True, "deleted": block_id}
+
+
+@app.post("/api/calendar/schemas")
+def create_calendar_schema(body: CalendarSchemaSave) -> dict:
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="schema name must not be empty")
+    week_start = _require_calendar_date(body.week_start)
+    week_end = week_start + timedelta(days=6)
+    selected_ids = set(body.block_ids)
+    with _calendar_lock:
+        data = _load_calendar()
+        chosen: list[dict[str, Any]] = []
+        for block in data["blocks"]:
+            if not isinstance(block, dict) or block.get("id") not in selected_ids:
+                continue
+            block_day = _calendar_date(block.get("date"))
+            if block_day is not None and week_start <= block_day <= week_end:
+                chosen.append(block)
+        chosen.sort(
+            key=lambda b: (
+                (_calendar_date(b.get("date")) - week_start).days,  # type: ignore[operator]
+                _calendar_minutes(b.get("start_time")),
+            )
+        )
+        items = [
+            {
+                "day_offset": (_calendar_date(block.get("date")) - week_start).days,
+                "end_day_offset": (
+                    (
+                        _calendar_block_end_date(block)
+                        or _calendar_date(block.get("date"))
+                    )
+                    - week_start
+                ).days,
+                "start_time": block.get("start_time"),
+                "end_time": block.get("end_time"),
+                "title": _calendar_title(block.get("title")),
+                "notes": str(block.get("notes") or ""),
+                "group_name": _calendar_group(block.get("group_name")),
+            }
+            for block in chosen
+        ]
+        if not items:
+            raise HTTPException(
+                status_code=422, detail="select at least one task in the active week"
+            )
+        schema = {
+            "id": uuid.uuid4().hex,
+            "name": name,
+            "created_at": _calendar_now_iso(),
+            "items": items,
+        }
+        data["schemas"].append(schema)
+        _save_calendar(data)
+    return {"schema": schema}
+
+
+@app.delete("/api/calendar/schemas/{schema_id}")
+def delete_calendar_schema(schema_id: str) -> dict:
+    with _calendar_lock:
+        data = _load_calendar()
+        before = len(data["schemas"])
+        data["schemas"] = [
+            schema
+            for schema in data["schemas"]
+            if not (isinstance(schema, dict) and schema.get("id") == schema_id)
+        ]
+        if len(data["schemas"]) == before:
+            raise HTTPException(
+                status_code=404, detail=f"calendar schema {schema_id} not found"
+            )
+        _save_calendar(data)
+    return {"ok": True, "deleted": schema_id}
+
+
+@app.post("/api/calendar/schemas/{schema_id}/apply")
+def apply_calendar_schema(schema_id: str, body: CalendarSchemaApply) -> dict:
+    week_start = _require_calendar_date(body.week_start)
+    week_end = week_start + timedelta(days=6)
+    with _calendar_lock:
+        data = _load_calendar()
+        schema = next(
+            (
+                item
+                for item in data["schemas"]
+                if isinstance(item, dict) and item.get("id") == schema_id
+            ),
+            None,
+        )
+        if schema is None:
+            raise HTTPException(
+                status_code=404, detail=f"calendar schema {schema_id} not found"
+            )
+        for item in schema.get("items", []):
+            if not isinstance(item, dict):
+                continue
+            try:
+                offset = max(0, min(6, int(item.get("day_offset", 0))))
+            except (TypeError, ValueError):
+                offset = 0
+            try:
+                end_offset = max(offset, int(item.get("end_day_offset", offset)))
+            except (TypeError, ValueError):
+                end_offset = offset
+            start_day = week_start + timedelta(days=offset)
+            end_day = week_start + timedelta(days=end_offset)
+            start_time = _calendar_normalize_time(item.get("start_time"))
+            end_time = _calendar_normalize_time(item.get("end_time"))
+            _validate_calendar_span(start_day, start_time, end_day, end_time)
+            data["blocks"].append(
+                _new_calendar_block(
+                    block_date=start_day,
+                    start_time=start_time,
+                    end_date=end_day,
+                    end_time=end_time,
+                    title=item.get("title", "(No title)"),
+                    notes=item.get("notes", ""),
+                    group_name=item.get("group_name", "Calendar"),
+                    board_task_id=None,
+                )
+            )
+        _save_calendar(data)
+        blocks = _calendar_blocks_in_range(data["blocks"], week_start, week_end)
+    return {"blocks": blocks}
+
+
+@app.post("/api/calendar/timers")
+def create_calendar_timer(body: CalendarTimerCreate) -> dict:
+    title = body.title.strip() or "Untitled"
+    target_at = _validate_iso_datetime(body.target_at)
+    timer = {
+        "id": uuid.uuid4().hex,
+        "title": title,
+        "target_at": target_at,
+        "created_at": _calendar_now_iso(),
+        "color": body.color or "#7aa2f7",
+    }
+    with _calendar_lock:
+        data = _load_calendar()
+        data["timers"].append(timer)
+        _save_calendar(data)
+    return {"timer": timer}
+
+
+@app.put("/api/calendar/timers/{timer_id}")
+def update_calendar_timer(timer_id: str, body: CalendarTimerUpdate) -> dict:
+    fields = body.model_dump(exclude_unset=True)
+    with _calendar_lock:
+        data = _load_calendar()
+        timer = next(
+            (
+                item
+                for item in data["timers"]
+                if isinstance(item, dict) and item.get("id") == timer_id
+            ),
+            None,
+        )
+        if timer is None:
+            raise HTTPException(
+                status_code=404, detail=f"calendar timer {timer_id} not found"
+            )
+        if "title" in fields:
+            timer["title"] = str(fields["title"] or "").strip() or "Untitled"
+        if "target_at" in fields:
+            timer["target_at"] = _validate_iso_datetime(fields["target_at"])
+        if "color" in fields:
+            timer["color"] = fields["color"] or timer.get("color", "#7aa2f7")
+        _save_calendar(data)
+    return {"timer": timer}
+
+
+@app.delete("/api/calendar/timers/{timer_id}")
+def delete_calendar_timer(timer_id: str) -> dict:
+    with _calendar_lock:
+        data = _load_calendar()
+        before = len(data["timers"])
+        data["timers"] = [
+            timer
+            for timer in data["timers"]
+            if not (isinstance(timer, dict) and timer.get("id") == timer_id)
+        ]
+        if len(data["timers"]) == before:
+            raise HTTPException(
+                status_code=404, detail=f"calendar timer {timer_id} not found"
+            )
+        _save_calendar(data)
+    return {"ok": True, "deleted": timer_id}
+
+
+@app.put("/api/calendar/quote")
+def set_calendar_quote(body: CalendarQuoteUpdate) -> dict:
+    with _calendar_lock:
+        data = _load_calendar()
+        data["quote"] = body.text
+        _save_calendar(data)
+    return {"quote": data["quote"]}

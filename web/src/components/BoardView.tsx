@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { useVisibleGroups } from '../hooks/useVisibleGroups'
 import { formatDuration, groupColor } from '../lib/format'
+import { AddToCalendarPopover } from './calendar/AddToCalendarPopover'
+import { BoardTaskContextMenu } from './calendar/BoardTaskContextMenu'
 import { Skeleton } from './Skeleton'
 import type { Board, BoardTask, Group } from '../types'
 import { Card } from './TrackingCard'
@@ -32,7 +34,19 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [addingTo, setAddingTo] = useState<number | null>(null)
   const [dragOverKey, setDragOverKey] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{
+    text: string
+    tone: 'error' | 'success'
+  } | null>(null)
+  const [taskMenu, setTaskMenu] = useState<{
+    task: BoardTask
+    x: number
+    y: number
+  } | null>(null)
+  const [calendarTask, setCalendarTask] = useState<{
+    task: BoardTask
+    anchor: { x: number; y: number }
+  } | null>(null)
   const lastClicked = useRef<{ id: number; colKey: string } | null>(null)
 
   const allGroups = useMemo(() => board?.groups ?? [], [board])
@@ -110,13 +124,14 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      if (taskMenu || calendarTask) return
       setSelection(new Set())
       setConfirmDelete(false)
       setAddingTo(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [taskMenu, calendarTask])
 
   const isPostponed = useCallback(
     (t: BoardTask) =>
@@ -284,7 +299,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
           refreshBoard()
         } catch (err) {
           setPostponing((prev) => new Set([...prev].filter((id) => !eligibleIds.includes(id))))
-          setNotice(errText(err, 'postpone failed'))
+          setNotice({ text: errText(err, 'postpone failed'), tone: 'error' })
         }
         return
       }
@@ -307,7 +322,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
             for (const id of movedIds) next.delete(id)
             return next
           })
-          setNotice(errText(err, 'complete failed'))
+          setNotice({ text: errText(err, 'complete failed'), tone: 'error' })
         }
         return
       }
@@ -339,7 +354,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
           }
           return next
         })
-        setNotice(errText(err, 'move failed'))
+        setNotice({ text: errText(err, 'move failed'), tone: 'error' })
       }
     },
     [
@@ -359,7 +374,10 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
     const ids = [...selection].filter((id) => id !== activeTaskId)
     setConfirmDelete(false)
     if (ids.length === 0) {
-      setNotice("the task being tracked can't be deleted — stop tracking first")
+      setNotice({
+        text: "the task being tracked can't be deleted — stop tracking first",
+        tone: 'error',
+      })
       return
     }
     setSelection(new Set())
@@ -369,7 +387,10 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
       refreshBoard()
     } catch (err) {
       setHidden((prev) => new Set([...prev].filter((id) => !ids.includes(id))))
-      setNotice(`${err instanceof Error ? err.message : 'delete failed'} — change reverted`)
+      setNotice({
+        text: `${err instanceof Error ? err.message : 'delete failed'} — change reverted`,
+        tone: 'error',
+      })
     }
   }, [selection, activeTaskId, refreshBoard])
 
@@ -387,7 +408,10 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
       refreshBoard()
     } catch (err) {
       setPostponing((prev) => new Set([...prev].filter((id) => !eligible.includes(id))))
-      setNotice(`${err instanceof Error ? err.message : 'postpone failed'} — change reverted`)
+      setNotice({
+        text: `${err instanceof Error ? err.message : 'postpone failed'} — change reverted`,
+        tone: 'error',
+      })
     }
   }, [board, selection, isPostponed, refreshBoard])
 
@@ -410,7 +434,10 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
       refreshBoard()
     } catch (err) {
       setUnpostponing((prev) => new Set([...prev].filter((id) => !eligible.includes(id))))
-      setNotice(`${err instanceof Error ? err.message : 'rescue failed'} — change reverted`)
+      setNotice({
+        text: `${err instanceof Error ? err.message : 'rescue failed'} — change reverted`,
+        tone: 'error',
+      })
     }
   }, [board, selection, overrides, postponing, refreshBoard])
 
@@ -423,10 +450,53 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
         setAddingTo(null)
         refreshBoard()
       } catch (err) {
-        setNotice(err instanceof Error ? err.message : 'add failed')
+        setNotice({
+          text: err instanceof Error ? err.message : 'add failed',
+          tone: 'error',
+        })
       }
     },
     [refreshBoard],
+  )
+
+  const openTaskMenu = useCallback(
+    (task: BoardTask, event: React.MouseEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+      setTaskMenu({ task, x: event.clientX, y: event.clientY })
+    },
+    [],
+  )
+
+  const saveTaskToCalendar = useCallback(
+    async (values: {
+      date: string
+      start_time: string
+      end_time: string
+    }) => {
+      if (!calendarTask) return
+      const task = calendarTask.task
+      try {
+        const result = await api.addTaskToCalendar({
+          task_id: task.id,
+          ...values,
+        })
+        setCalendarTask(null)
+        setNotice({
+          text: result.created
+            ? `Added "${task.description}" to the calendar`
+            : `Moved "${task.description}" on the calendar`,
+          tone: 'success',
+        })
+      } catch (err) {
+        setNotice({
+          text:
+            err instanceof Error ? err.message : 'calendar save failed',
+          tone: 'error',
+        })
+      }
+    },
+    [calendarTask],
   )
 
   if (!board) {
@@ -479,7 +549,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
           ))}
         </div>
         <span className="ml-auto shrink-0 text-[10px] text-dim">
-          click to select · ctrl/cmd-click to multi-select · shift-click for range · drag to move
+          click to select · ctrl/cmd-click to multi-select · shift-click for range · drag to move · right-click for calendar
         </span>
       </div>
 
@@ -566,6 +636,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
                 task={t}
                 selected={selection.has(t.id)}
                 onClick={(e) => handleCardClick(String(group.id), t.id, e)}
+                onContextMenu={(e) => openTaskMenu(t, e)}
                 onDragStart={(e) => handleDragStart(t.id, e)}
               />
             ))}
@@ -605,6 +676,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
               task={t}
               selected={selection.has(t.id)}
               onClick={(e) => handleCardClick(POSTPONED, t.id, e)}
+              onContextMenu={(e) => openTaskMenu(t, e)}
               onDragStart={(e) => handleDragStart(t.id, e)}
             />
           ))}
@@ -642,9 +714,46 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
         )}
       </div>
 
+      {taskMenu && (
+        <BoardTaskContextMenu
+          task={taskMenu.task}
+          x={taskMenu.x}
+          y={taskMenu.y}
+          onAddToCalendar={() =>
+            setCalendarTask({
+              task: taskMenu.task,
+              anchor: { x: taskMenu.x, y: taskMenu.y },
+            })
+          }
+          onClose={() => setTaskMenu(null)}
+        />
+      )}
+
+      {calendarTask && (
+        <AddToCalendarPopover
+          key={calendarTask.task.id}
+          task={calendarTask.task}
+          groupName={
+            allGroups.find((group) => group.id === calendarTask.task.group_id)
+              ?.name ?? 'Calendar'
+          }
+          anchor={calendarTask.anchor}
+          onSave={saveTaskToCalendar}
+          onCancel={() => setCalendarTask(null)}
+        />
+      )}
+
       {notice && (
-        <div className="fixed right-4 bottom-4 z-50 max-w-sm rounded-lg border border-red/50 bg-panel px-4 py-3 text-sm text-red shadow-xl">
-          ⚠ {notice}
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed right-4 bottom-4 z-50 max-w-sm rounded-lg border bg-panel px-4 py-3 text-sm shadow-xl ${
+            notice.tone === 'success'
+              ? 'border-green/40 text-green'
+              : 'border-red/50 text-red'
+          }`}
+        >
+          {notice.tone === 'success' ? '✓' : '⚠'} {notice.text}
         </div>
       )}
     </Card>
@@ -729,11 +838,13 @@ function TaskCard({
   task,
   selected,
   onClick,
+  onContextMenu,
   onDragStart,
 }: {
   task: BoardTask
   selected: boolean
   onClick: (e: React.MouseEvent) => void
+  onContextMenu: (e: React.MouseEvent) => void
   onDragStart: (e: React.DragEvent) => void
 }) {
   return (
@@ -741,7 +852,8 @@ function TaskCard({
       draggable
       onDragStart={onDragStart}
       onClick={onClick}
-      title={`${task.description}\n#id ${task.id} — click to select · ctrl/cmd-click to multi-select · drag to move`}
+      onContextMenu={onContextMenu}
+      title={`${task.description}\n#id ${task.id} — click to select · ctrl/cmd-click to multi-select · drag to move · right-click for calendar`}
       className={`cursor-grab rounded-md border px-2.5 py-1.5 transition-colors select-none active:cursor-grabbing ${
         selected
           ? 'border-blue bg-blue/15'

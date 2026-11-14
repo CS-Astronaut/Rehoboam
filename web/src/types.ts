@@ -93,3 +93,110 @@ export interface DayDetail {
   completed: DayCompletedTask[]
   unmatched_seconds: number
 }
+
+export interface CalendarBlock {
+  id: string
+  /** local calendar start date, 'YYYY-MM-DD' */
+  date: string
+  /** local calendar end date, 'YYYY-MM-DD' (missing = same as date) */
+  end_date?: string
+  /** 'HH:MM' — 24:00 is allowed for the end of day */
+  start_time: string
+  end_time: string
+  title: string
+  notes: string
+  group_name: string
+  /** null = temporary calendar-only task */
+  board_task_id: number | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CalendarSchemaItem {
+  /** 0..6 = Saturday..Friday, relative to the applied week */
+  day_offset: number
+  /** end date offset; defaults to day_offset for older schemas */
+  end_day_offset?: number
+  start_time: string
+  end_time: string
+  title: string
+  notes: string
+  group_name: string
+}
+
+export interface CalendarSchema {
+  id: string
+  name: string
+  created_at: string
+  items: CalendarSchemaItem[]
+}
+
+export interface CalendarTimer {
+  id: string
+  title: string
+  /** ISO-8601 target instant */
+  target_at: string
+  /** ISO-8601 creation instant used to compute ring depletion */
+  created_at: string
+  color: string
+}
+
+export interface CalendarData {
+  blocks: CalendarBlock[]
+  schemas: CalendarSchema[]
+  timers: CalendarTimer[]
+  quote: string
+}
+
+export interface CalendarBlockInput {
+  date: string
+  start_time: string
+  end_date?: string
+  end_time: string
+  title: string
+  notes: string
+  group_name: string
+  push_to_kanban: boolean
+}
+
+export interface CalendarBlockFromTaskInput {
+  task_id: number
+  date: string
+  start_time: string
+  end_date?: string
+  end_time: string
+}
+
+export interface CalendarBlockFromTaskResult {
+  block: CalendarBlock
+  created: boolean
+}
+
+export interface CalendarBlockUpdateInput {
+  date?: string
+  start_time?: string
+  end_date?: string
+  end_time?: string
+  title?: string
+  notes?: string
+  group_name?: string
+  push_to_kanban?: boolean
+}
+
+export interface CalendarSchemaSaveInput {
+  name: string
+  week_start: string
+  block_ids: string[]
+}
+
+export interface CalendarTimerInput {
+  title: string
+  target_at: string
+  color: string
+}
+
+export interface CalendarTimerUpdateInput {
+  title?: string
+  target_at?: string
+  color?: string
+}
