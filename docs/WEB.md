@@ -1,185 +1,119 @@
-<h1 align="center">REHOBOAM DASHBOARD</h1>
+<h1 align="center">Rehoboam Web Dashboard</h1>
 
 <p align="center">
-<b>A web cockpit for the octopus-armed task board — live tracking, a kanban board, and habits over the same SQLite brain.</b>
+  <b>Frontend cockpit integrated into the Rehoboam package — Calendar, Overview Kanban & Analytics, and 7-Day Rhythm Habits.</b>
 </p>
 
 <p align="center">
-  <img alt="React" src="https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black">
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-blue?style=flat-square&logo=typescript&logoColor=white">
-  <img alt="Vite" src="https://img.shields.io/badge/Vite-8-646cff?style=flat-square&logo=vite&logoColor=white">
-  <img alt="Tailwind" src="https://img.shields.io/badge/Tailwind-4-38bdf8?style=flat-square&logo=tailwindcss&logoColor=black">
-  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115%2B-009485?style=flat-square&logo=fastapi&logoColor=white">
-  <img alt="License" src="https://img.shields.io/badge/License-GPL--2.0--or--later-red?style=flat-square">
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=11131d">
+  <img alt="TypeScript 7" src="https://img.shields.io/badge/TypeScript-7-3178C6?style=flat-square&logo=typescript&logoColor=white">
+  <img alt="Vite 8" src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white">
+  <img alt="Tailwind CSS 4" src="https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white">
+  <img alt="Recharts 3" src="https://img.shields.io/badge/Recharts-3-7AA2F7?style=flat-square">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi&logoColor=white">
 </p>
 
-<!--
-Screenshot placeholder — drop an image into assets/ and uncomment:
-<p align="center"><img alt="dashboard" src="./assets/dashboard.webp"></p>
--->
-
-The third face of the
-[Rehoboam](https://github.com/CS-Astronaut/Rehoboam) suite. Where the TUI owns
-the terminal and *HAL-Octopus* lives in the Plasma panel, this dashboard puts
-the whole board in a browser: a live tracking cockpit and a full kanban board
-with multi-select bulk operations. There is no second database and no sync
-step — both the TUI and this dashboard talk to the same `rehoboam_db.py` and
-the same SQLite
-file, so a task moved in the terminal is moved here on the next poll.
+<p align="center">
+  <img alt="Rehoboam Showcase" src="../cli/assets/showcase.gif" />
+</p>
 
 ---
 
-## Features
+## Overview
 
-- 🟢 **Live tracking card** — active task, elapsed time (drift-corrected client
-  side between 1 s polls), start/stop/switch, and a today-per-group breakdown.
-- 📋 **Kanban board** — drag-and-drop between groups, inline per-group add,
-  click-to-select, Ctrl/Cmd-click toggling, Shift-click ranges, and bulk
-  complete / move / delete / postpone from an action bar.
-- ⏳ **Postponed stack** — a virtual column fed by the dead-man switch and
-  manual postpones, ordered newest-first by actual postpone time (immune to
-  later task edits). Dropping a card back onto any group rescues it.
-- 🛡️ **Safe bulk delete** — the API refuses (409) to delete a task that is
-  currently tracking, so live intervals never lose their attribution.
-- 🗓️ **Heatmap** — GitHub-style contribution grid of the last 7 local days
-  (24 hour cells per day) plus a rolling 180-day history chart.
-- 🕐 **Day timeline** — everything that happened on one local calendar day,
-  including unmatched intervals and completed tasks.
+The web application lives under `rehoboam/web/` and compiles into `rehoboam/static/` (`emptyOutDir: true`). Both browser users (`http://127.0.0.1:8321`) and the native QtWebEngine window (`rehoboam-app --window`) load the exact same bundle served by `rehoboam/rehoboam_api.py`.
 
-## Tech stack
+Shared Chrome (`TopBar.tsx`):
+- Centered tab switcher (`Calendar` · `Overview` · `Habits`) persisted via `useDashboardTab`.
+- Countdown rings pill (`+` button, remaining duration centered inside depletion arc rings, click popover without overlapping native tooltips).
+- Live-tracking pupil indicator next to Settings (`lit` with active task/duration tooltip when tracking; `dim` when idle; clicking jumps to `Overview`).
 
-| Layer | Technology |
-|---|---|
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, Recharts |
-| Backend | FastAPI + uvicorn, Python 3.10+ |
-| Data | [Rehoboam](https://github.com/CS-Astronaut/Rehoboam) `rehoboam_db.py` + SQLite |
-| Live state | Exporter snapshot (`~/.cache/rehoboam_widget.json`) with `timew export :day` fallback |
-| Tracking | [TimeWarrior](https://timewarrior.net/) via the Rehoboam exporter |
+---
 
+## Tabs & Capabilities
 
-## Architecture
+### 1. Calendar (`pages/Calendar.tsx`)
+- Single-scroll sticky week grid (`sat`–`fri`) aligned with a `56px` time gutter (`scrollbar-gutter: stable`, flush hour labels, `:30` subtle dividers).
+- Dual Gregorian + Jalali (`Intl.DateTimeFormat('en-US-u-ca-persian')`) dates across `WeekHeader`, blocks, and `DualDatePicker`.
+- Keyboard navigation (`ArrowLeft` / `ArrowRight` via `useWeekArrowNavigation`) guarded against inputs, open menus (`[role="menu"]`), popovers/modals, modifiers, and drags.
+- Drag-to-create, move, resize (`15m` snaps), push-to-Kanban linking, reusable week `Schemas` (`Save Week as Schema…` / `Apply`), and opt-in daily quote.
+
+### 2. Overview (`App.tsx` + `components/`)
+- **Top Strip:** Compact `TrackingCard` (`NOW TRACKING` hero with **Stop** and **Finish Task** controls) paired beside `TodayPanel` (`Today by group` donut with centered live `TODAY TOTAL` `HH:MM` + `Top tasks today` list).
+- **Kanban Board (`BoardView.tsx`):** Placed immediately above the fold at `1440×900`. Supports hover `▶` (start/switch tracking) and `✓` (mark done) actions without disturbing selection or drag-and-drop, multi-select (`click`, `Ctrl/Cmd+click`, `Shift+click`), right-click context calendar scheduling, horizontal overflow scroll-fade overlays, and capped `postponed`/`done` backlogs (`5` items by default + inline search + `Show all (N)` toggle).
+- **Analytics:** `HistoryChart` (`7d` / `14d` / `30d` rounded-top Recharts `BarChart` with round snapped Y-axis ticks and zero-minute flat baseline), `Heatmap` (18-week Saturday-start contribution grid), and `DayTimeline` (per-day tracked horizontal bars showing `Xm Ys` under 10 minutes + inline duration edit/delete + completed list).
+
+### 3. Habits (`pages/Habits.tsx` + `components/habits/`)
+- **Header & 7-Day Rhythm Ribbon (`RhythmRibbon.tsx`):** Dual-calendar selected date (`Mon, Dec 14 · 23 Azar`), completion fraction, conditional `Today` reset, `←`/`→` week stepping (`useWeekArrowNavigation`, clamped at current week), `+ Add habit` modal trigger, and `sat`–`fri` ribbon cells showing fractions, 3px progress bars, and disabled future days.
+- **Tactile Cards (`HabitCard.tsx`):** Header `○ Mark done` / `○ Log <date>` → `✓ Done` toggle for boolean habits; spinnerless `−` / input / `+` stepper with backfill tag for numeric habits; `dir="auto"` titles for LTR/RTL text; interactive monthly grid (today ring vs backfill cyan ring); tabular `Streak`, `Best`, and `Month %` stats; and `7d` trend sparkline on numeric habits only.
+
+---
+
+## Polling & Data Flow
 
 ```mermaid
 flowchart LR
-    DB[("SQLite\nrehoboam.db")]
-    API["FastAPI\nserver/main.py :8321"]
-    RDB["rehoboam_db.py"]
-    EXP["rehoboam_exporter.py"]
-    JSON["rehoboam_widget.json\natomic snapshot"]
-    TW["TimeWarrior"]
-    UI["React dashboard\nVite / :5173"]
+    API["FastAPI :8321"]
+    UI["React SPA\nrehoboam/web/src"]
+    LIVE["usePolling(/api/live, 1s)"]
+    BOARD["usePolling(/api/board, 20s)"]
+    HIST["usePolling(/api/history?days=180, 60s)"]
+    CAL["Calendar & Habits on-demand / 60s"]
 
-    UI <-->|"/api · 1 s / 20 s / 60 s polls"| API
-    API --> RDB
-    RDB <--> DB
-    EXP <--> DB
-    TW --> EXP
-    EXP -->|"atomic write"| JSON
-    API -->|"read · fallback"| JSON
+    API --> LIVE --> UI
+    API --> BOARD --> UI
+    API --> HIST --> UI
+    API --> CAL --> UI
 ```
 
-- The frontend polls `/api/live` every second, `/api/board` every 20 s, and
-  `/api/history` every 60 s — all reads are cheap SQL over the shared DB.
-- Every board mutation goes through the **same `rehoboam_db.py` helpers the
-  TUI uses**, then pushes an instant widget snapshot refresh so *HAL-Octopus*
-  stays in lockstep.
-- The exporter keeps importing finished TimeWarrior intervals into
-  `time_entries` (~30 s cadence); the dashboard renders whatever is imported.
-- In dev, Vite proxies `/api` to `127.0.0.1:8321`; the frontend never needs
-  CORS.
+Every UI mutation immediately triggers an explicit `refresh()` rather than waiting for the next timer tick, while shared styling uses the Tokyo Night palette tokens in `rehoboam/web/src/index.css` (`--color-bg`, `--color-panel`, `--color-dim`, accent colors).
 
-## Quick start
+---
 
-### Requirements
-
-- [Rehoboam](https://github.com/CS-Astronaut/Rehoboam) installed (the dashboard
-  imports `rehoboam_db.py` from it and reads its config)
-- Node 20+ and npm
-- Python 3.10+ with a virtualenv
-- TimeWarrior for live tracking data (read-only reports work without it)
-
-### Run
+## Development
 
 ```bash
-git clone git@github.com:CS-Astronaut/Rehoboam-Dashboard.git
-cd Rehoboam-Dashboard
+# Production build (outputs to rehoboam/static/)
+npm --prefix rehoboam/web run build
 
-# backend
-python3 -m venv .venv
-.venv/bin/pip install -r server/requirements.txt
+# Lint (oxlint across rehoboam/web/src/)
+npm --prefix rehoboam/web run lint
 
-# frontend
-npm install --prefix web
-
-# both (FastAPI :8321 + Vite :5173), Ctrl-C to stop
-./dev.sh
+# Vite HMR dev server (proxies /api -> http://127.0.0.1:${REHOBOAM_PORT:-8321})
+npm --prefix rehoboam/web run dev
 ```
 
-Open **http://localhost:5173**. The backend finds your Rehoboam checkout
-automatically (`../rehoboam`, `./rehoboam`, or the installer layout); set
-`REHOBOAM_SRC=/path/to/Rehoboam` if it lives somewhere else.
+### Frontend Source Map
 
-### Production build
-
-```bash
-npm run build        # tsc -b && vite build → web/dist/
-.venv/bin/uvicorn main:app --port 8321 --app-dir server
+```text
+rehoboam/web/src/
+├── App.tsx                  Tab switching, global polling, Overview layout
+├── api.ts                   Typed relative fetch wrapper
+├── types.ts                 Board, tracking, day/history, and calendar TypeScript contracts
+├── index.css                Tailwind v4 theme tokens, scrollbar & spinner utilities
+├── hooks/
+│   ├── useDashboardTab.ts   Persisted active/startup tab state
+│   ├── useFloatingPosition.ts Floating popover clamping
+│   ├── usePolling.ts        Interval fetch hook with manual refresh()
+│   ├── useVisibleGroups.ts  Board group filter chip state
+│   └── useWeekArrowNavigation.ts Shared ArrowLeft/ArrowRight week navigation hook
+├── lib/
+│   ├── calendar.ts          sat-fri week math, Jalali formatting, block overlap layout, countdowns
+│   ├── format.ts            Group color claims, duration/clock/date helpers
+│   └── habits.ts            Habit types, hit predicates, streak calculators
+├── components/
+│   ├── TopBar.tsx           Global header tabs, countdown rings, live-tracking pupil, settings
+│   ├── TrackingCard.tsx     Active session card + Stop / Finish Task actions
+│   ├── TodayPanel.tsx       Donut ring with centered TODAY TOTAL + Top tasks today
+│   ├── BoardView.tsx        Kanban board, quick actions, selection bar, backlog filters
+│   ├── HistoryChart.tsx     Daily bar chart with round Y-axis ticks
+│   ├── Heatmap.tsx          18-week contribution grid
+│   ├── DayTimeline.tsx      Per-day tracked bars & inline editing
+│   ├── MiniCalendar.tsx     Day-picker popover
+│   ├── Skeleton.tsx         Loading placeholders
+│   ├── calendar/            WeekHeader, TimerRing, TimerPopover, TaskPopover, TaskSchemaModal, DualDatePicker, menus
+│   └── habits/              RhythmRibbon, HabitCard, AddHabitModal
+└── pages/
+    ├── Calendar.tsx
+    └── Habits.tsx
 ```
-
-Serve `web/dist/` with any static file server (or a reverse proxy) that
-forwards `/api` to port 8321 — the frontend uses relative paths exclusively.
-
-## API surface
-
-| Endpoint | Method | Purpose |
-|---|---|---|
-| `/api/live` | GET | Active task, elapsed seconds, today's per-group totals (1 s poll) |
-| `/api/board` | GET | Groups + all tasks with tracked totals and postpone timestamps (20 s poll) |
-| `/api/history?days=` | GET | Per-day totals for the history chart / heatmap (≤ 365) |
-| `/api/day?date=` | GET | One local calendar day: tracked intervals, completed tasks |
-| `/api/summary?from=&to=` | GET | Per-task totals for a date range |
-| `/api/tasks` | POST | Create `{group_name, description}` |
-| `/api/tasks/move` | POST | Batch move `{ids, group_name}` — dropping postponed tasks rescues them |
-| `/api/tasks/done` · `/delete` · `/postpone` · `/unpostpone` | POST | Batch `{ids}` mutations |
-
-Interactive docs at **`/api/docs`** (Swagger UI) when the backend is running.
-
-## Repository layout
-
-```
-Rehoboam-Dashboard/
-├── dev.sh                    # uvicorn + vite dev servers, one command
-├── package.json              # root scripts (dev / build / api / web)
-├── server/
-│   ├── main.py               # FastAPI app: reads and mutations
-│   └── requirements.txt
-└── web/
-    ├── vite.config.ts        # /api proxy → 127.0.0.1:8321
-    └── src/
-        ├── App.tsx           # tabs + polling cadences
-        ├── api.ts            # typed fetch layer (relative paths only)
-        ├── types.ts
-        ├── components/
-        │   ├── BoardView.tsx     # kanban: dnd, multi-select, postponed stack
-        │   ├── TrackingCard.tsx  # live tracking cockpit
-        │   ├── TodayPanel.tsx    # today per-group breakdown
-        │   ├── Heatmap.tsx       # GitHub-style 7-day grid
-        │   ├── HistoryChart.tsx  # 180-day totals
-        │   ├── DayTimeline.tsx   # single-day detail
-        ├── pages/Habits.tsx
-        └── hooks/            # usePolling, useVisibleGroups
-```
-
-## Contributing
-
-The backend deliberately has no ORM and no new storage: all board operations
-reuse `rehoboam_db.py` from the main Rehoboam repo, so behavior stays identical
-across TUI, widget, and dashboard. Keep it that way — dashboard-specific state
-(like postpone timestamps) belongs in sidecar files, not in the shared schema.
-Frontend: `npm run lint` (oxlint) and `npm run typecheck` should pass before
-committing.
-
-## License
-
-GPL-2.0-or-later — same as the
-[Rehoboam](https://github.com/CS-Astronaut/Rehoboam) suite it belongs to.

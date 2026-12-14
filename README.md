@@ -1,41 +1,70 @@
-# Rehoboam
+<h1 align="center">Rehoboam</h1>
 
-A personal time and task system. One database, one service, four ways to use it:
-a desktop window, a web UI, a KDE Plasma panel widget, and a terminal UI.
+<p align="center">
+  <b>A single-host personal time, task, calendar, and habit system built around SQLite and Timewarrior.</b>
+</p>
 
-Built around [Timewarrior](https://timewarrior.net/), so your tracked time stays
-in a format other tools can read. Timewarrior is optional — without it everything
-except live tracking still works.
+<p align="center">
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi&logoColor=white">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-WAL%20v3-003B57?style=flat-square&logo=sqlite&logoColor=white">
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=11131d">
+  <img alt="TypeScript 7" src="https://img.shields.io/badge/TypeScript-7-3178C6?style=flat-square&logo=typescript&logoColor=white">
+  <img alt="Tailwind CSS 4" src="https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white">
+  <img alt="Vite 8" src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white">
+  <img alt="QtWebEngine" src="https://img.shields.io/badge/Qt-WebEngine-41CD52?style=flat-square&logo=qt&logoColor=white">
+  <img alt="KDE Plasma 6" src="https://img.shields.io/badge/Plasma-6-1D99F3?style=flat-square&logo=kde&logoColor=white">
+  <img alt="Timewarrior" src="https://img.shields.io/badge/Timewarrior-Optional-e0af68?style=flat-square">
+  <img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/License-GPL--3.0--or--later-f7768e?style=flat-square">
+</p>
 
-![Rehoboam](cli/assets/showcase.gif)
-
----
-
-## The short version
-
-Most personal trackers end up as a database with three half-synced frontends.
-Rehoboam is the opposite: **one process owns the data**. It is the only thing
-that talks to Timewarrior, the only thing that writes the database, and
-everything else — the window, the browser, the panel widget, the TUI — is a
-client of it. That is why they can never disagree about what you are working on.
-
-    ┌──────────────────────────────────────────────────────┐
-    │  rehoboam.service        (systemd --user, always up) │
-    │                                                      │
-    │  FastAPI  ──  SQLite  ──  exporter (1 Hz)  ── timew  │
-    └───────┬──────────────┬───────────────┬───────────────┘
-            │ HTTP         │ HTTP          │ HTTP
-       web UI / window   Plasma widget    TUI (direct DB)
+<p align="center">
+  <img alt="Rehoboam Showcase" src="cli/assets/showcase.gif" />
+</p>
 
 ---
 
-## Install
+## Architecture
 
-Requirements: **Python 3.11+**, **Node 20+ / npm** (to build the web UI),
-`curl`.
+```text
+                ┌────────────────────────────────────────────────────┐
+                │  rehoboam.service (FastAPI · SQLite · 1 Hz export) │
+                └──────────┬──────────────┬───────────────┬──────────┘
+                           │ HTTP         │ HTTP          │ direct SQLite
+                     Web UI / Window   Plasma Widget    Terminal UI
+                    (127.0.0.1:8321)   (HAL-Octopus)   (rehoboam cli)
+```
 
-Optional but recommended: `timew` for live tracking, `gum` for the TUI menus,
-KDE Plasma 6 for the panel widget, `sqlite3` (used for safe database backups).
+One Python process (`rehoboam_app.py`) owns database writes and the 1 Hz Timewarrior poller. Every GUI surface talks to it over localhost HTTP (`127.0.0.1:8321`), while the bash TUI calls SQLite directly when offline or headless. [Timewarrior](https://timewarrior.net/) is optional — boards, habits, and calendar blocks all work without it.
+
+---
+
+## Surfaces
+
+### Web UI & Desktop Window
+Open `http://127.0.0.1:8321` in a browser or launch `rehoboam-app --window`:
+
+- **Calendar** — Day and week time blocking (`sat`–`fri` dual Gregorian + Jalali headers), arrow-key week navigation, drag create/move/resize, reusable week schemas, countdown rings, and an optional daily quote.
+- **Overview** — Above-the-fold Kanban board (hover `▶`/`✓` tracking actions, multi-select, drag-to-move, collapsible/searchable `postponed` & `done` stacks), live tracking controls, `Today by group` donut + top tasks, rounded-bar daily chart, 18-week activity heatmap, and per-day timeline breakdown.
+- **Habits** — Minimal habit tracker anchored by a 7-day `sat`–`fri` dual-calendar Rhythm Ribbon for one-click backfilling and arrow-key week navigation, tactile boolean/numeric check-in cards, interactive monthly grids, and streak stats.
+
+### KDE Plasma Widget (`HAL-Octopus`)
+Panel applet (`plasma/hal-octopus/`, `v1.5`) rendering open tasks around a live eye indicator wired to `/api/widget/*` over HTTP, with click/hover tracking controls and KCM settings.
+
+### Terminal UI
+Bash + `gum` commands reading SQLite directly:
+
+```bash
+rehoboam        # interactive menu (Board / TimeW)
+kanban          # kanban board & postponed shelf
+timew-ui        # time tracking & CLI reports
+```
+
+---
+
+## Install & Run
+
+**Requirements:** Python `3.11+`, Node `20+`, `curl`. Optional: `timew`, `gum`, `sqlite3`, KDE Plasma 6.
 
 ```bash
 git clone <your-fork> rehoboam
@@ -43,294 +72,75 @@ cd rehoboam
 ./install.sh
 ```
 
-The installer backs up any existing database, builds the web UI into
-`rehoboam/static/`, copies the tree to `~/.local/share/rehoboam`, creates a
-virtualenv there, installs the Plasma widget, writes and starts
-`rehoboam.service`, adds the desktop and login-autostart entries, then verifies
-the service answers and that your row counts survived.
+`install.sh` backs up existing databases, builds `rehoboam/web` into `rehoboam/static/`, sets up `~/.local/share/rehoboam/.venv` (with QtWebEngine unless disabled), deploys the Plasma applet, and enables `rehoboam.service` + autostart entries.
 
-Flags:
-
-    --prefix DIR        install somewhere else
-    --no-plasmoid       skip the Plasma widget
-    --no-autostart      don't enable the systemd unit or tray autostart
-    --no-build          reuse an existing rehoboam/static build
-    --no-window         skip the ~250 MB Qt wheels for --window
-    --no-restart        don't restart plasmashell afterwards
-    --uninstall         remove it
-    --purge             with --uninstall: also delete your data
-
----
-
-## Run
-
-    rehoboam-app --window     native window (also created by the desktop entry)
-    rehoboam-app --tray       same, but starts hidden in the system tray
-    rehoboam-app --serve      headless API (this is what systemd runs)
-    rehoboam                  terminal UI
-    kanban                    board, directly
-    timew-ui                  tracking, directly
-    http://127.0.0.1:8321     the web UI
-
-`--window` and `--tray` attach to a running service instead of starting a second
-one, so the launcher works whether or not systemd got there first. Closing the
-window hides it — Quit lives in the tray menu.
-
-### What starts at login
-
-    rehoboam.service                          API + exporter + web UI
-    ~/.config/autostart/rehoboam-tray.desktop tray icon, no window
-
-That is the whole list. Check it any time:
-
-```bash
-systemctl --user list-unit-files --state=enabled | grep rehoboam
-systemctl --user status rehoboam
-```
-
----
-
-## The four surfaces
-
-### Web UI / desktop window
-
-Three tabs, persisted across restarts:
-
-- **Calendar** — time blocks on a day or week, reusable schemas (repeatable day
-  templates), countdown timers, an optional daily quote.
-- **Overview** — the board: groups, open tasks, today's tracked time, a day
-  timeline, a 30-day heatmap and a history chart.
-- **Habits** — boolean and numeric habits with a 7-day rhythm ribbon, monthly
-  completion grids, and streak tracking.
-
-### Plasma widget (HAL-Octopus)
-
-Lives in your panel. The eye shows one node per open task, sized by importance,
-with a pupil that follows the task you are tracking. Hover a node to start,
-switch, edit or finish it; right-click for the full menu.
-
-Configured in *Configure → Service URL* (default `http://127.0.0.1:8321`),
-polling interval, hover delay, accent colour, dead-man postpone hours, hidden
-groups, and Timewarrior's `maxtracking`.
-
-### Terminal UI
-
-```bash
-rehoboam        # menu: Board / TimeW
-kanban          # board directly
-timew-ui        # tracking directly
-```
-
-The TUI talks to the database directly rather than over HTTP, so it works even
-if the service is stopped. It includes the **Postponed Shelf** — the only
-interface that currently shows shelved tasks (see *Limits*).
-
----
-
-## How it works
-
-| Piece | File | Responsibility |
-|---|---|---|
-| Entry point | `rehoboam_app.py` | modes, port arbitration, uvicorn + exporter thread + window |
-| Data layer | `rehoboam/rehoboam_db.py` | schema, migrations, every Timewarrior read |
-| HTTP API | `rehoboam/rehoboam_api.py` | REST, widget endpoints, serves the SPA |
-| Live loop | `rehoboam/rehoboam_exporter.py` | 1 Hz state, dead-man switch, interval import |
-| Settings | `rehoboam/rehoboam_config.py` | config/board verbs, plus a debugging CLI |
-| Window | `rehoboam/rehoboam_window.py` | Qt window, system tray, Wayland app id |
-| Web UI | `rehoboam/web/` | React 19 + Vite 8 + Tailwind 4 |
-| Widget | `plasma/hal-octopus/` | QML; talks to the API with `curl` |
-| TUI | `cli/` | bash + gum |
-
-Three things worth knowing:
-
-**Live state never touches a file.** The exporter publishes into
-`rehoboam_exporter.LAST_SNAPSHOT` in its own process and `/api/widget/state`
-reads it directly. Earlier versions wrote a 1 Hz JSON snapshot to `~/.cache` for
-another process to poll — exactly the kind of hand-off that goes stale, and it
-caused a widget that silently showed minutes-old data.
-
-**The exporter holds an flock.** Two exporters can never run at once, even if
-someone starts a second process by hand.
-
-**Timewarrior is optional.** Without `timew` the board, calendar, habits and TUI
-all work; only live tracking is unavailable, and the exporter reports that
-instead of crashing.
-
----
-
-## Your data
-
-    ~/.config/rehoboam/rehoboam.db    tasks, groups, tracked time, calendar,
-                                      postpone order, the daily quote
-    ~/.config/rehoboam/habits.db      habits and completions
-    ~/.config/rehoboam/config         settings, shell KEY=VALUE
-
-All paths respect `XDG_CONFIG_HOME` / `XDG_CACHE_HOME`, so a second instance or a
-test run can be redirected without touching `$HOME`.
-
-**Backups.** Every install writes a timestamped copy of `rehoboam.db` and
-`habits.db` to `~/.local/share/rehoboam-backups/<timestamp>/`, using
-`sqlite3 .backup` so a live writer cannot corrupt the copy. Those backups are
-**not** removed by `--uninstall --purge`.
-
-**Nothing that matters lives in the cache directory.** The calendar and the
-postpone order used to be JSON sidecars under `~/.cache`, which meant any
-`rm -rf ~/.cache` silently deleted them. They moved into `rehoboam.db` (schema
-v3); existing sidecar files are imported once on first start and renamed
-`*.imported`.
-
-**Schema migrations** are versioned with `PRAGMA user_version` and run
-automatically. v3 is additive, so an older build can still open a migrated
-database.
-
----
-
-## Configuration
-
-Settings are `KEY=VALUE` lines in `~/.config/rehoboam/config`:
-
-| Key | Meaning |
+| Useful `install.sh` flags | Effect |
 |---|---|
-| `POSTPONE_HOURS` | idle hours before the dead-man switch shelves a task (0 = off) |
-| `LIFELINE_MINUTES` | countdown granularity on the widget nodules |
-| `HIDDEN_GROUPS` | comma-separated groups the widget ignores |
-| `REHOBOAM_QUOTE_URL` | opt-in daily quote source; **empty by default**, no outbound request |
-| `REHOBOAM_PORT` | service port (default 8321) |
-| `REHOBOAM_DB_PATH` | database location (default `$XDG_CONFIG_HOME/rehoboam/rehoboam.db`) |
+| `--prefix DIR` | Install into a custom directory instead of `~/.local/share/rehoboam` |
+| `--no-window` | Skip QtWebEngine desktop window dependencies (`--window` falls back to browser) |
+| `--no-plasmoid` / `--no-autostart` | Skip Plasma widget install or systemd service / autostart setup |
+| `--no-build` | Reuse an existing `rehoboam/static/` build |
+| `--uninstall [--purge]` | Remove installed files (`--purge` also deletes config and databases) |
 
-The widget's own settings live in the Plasma configuration dialog.
+### Launching manually
+
+```bash
+rehoboam-app --window   # native desktop window (attaches to running service if up)
+rehoboam-app --tray     # start minimized in system tray
+rehoboam-app --serve    # headless HTTP API + web UI + 1 Hz exporter
+```
 
 ---
 
-## HTTP API
+## Configuration & Data
 
-Everything the UI and the widget do is available over HTTP on `127.0.0.1:8321`.
-Interactive docs: `http://127.0.0.1:8321/api/docs`.
+| Path | Contents |
+|---|---|
+| `~/.config/rehoboam/rehoboam.db` | Tasks, groups, `time_entries`, calendar document, postpone timestamps (schema `v3`) |
+| `~/.config/rehoboam/habits.db` | Habits and daily completions |
+| `~/.config/rehoboam/config` | `KEY=VALUE` settings (`POSTPONE_HOURS`, `LIFELINE_MINUTES`, `HIDDEN_GROUPS`, `REHOBOAM_QUOTE_URL`, `REHOBOAM_PORT`, `REHOBOAM_DB_PATH`) |
 
-    GET    /api/board              groups + open tasks
-    GET    /api/live               current tracking state
-    GET    /api/day?date=YYYY-MM-DD
-    GET    /api/history?days=N
-    GET    /api/summary?from=&to=
-    GET    /api/habits             + POST, DELETE, completions
-    GET    /api/calendar           blocks, schemas, timers, quote
-    GET    /api/widget/state       what the plasmoid renders
-    GET    /api/widget/list        groups + tasks for the plasmoid popup
-    POST   /api/widget/tasks       + /{id}/done|postpone|unpostpone|group|title
-    POST   /api/widget/timew/{start,switch,stop,config}
-    POST   /api/widget/config
-
-The service binds `127.0.0.1` only. There is no LAN exposure and no CORS.
+Respects `XDG_CONFIG_HOME` and `XDG_CACHE_HOME`. Interactive API docs are served at `http://127.0.0.1:8321/api/docs` when running (`/api/board`, `/api/live`, `/api/day`, `/api/history`, `/api/summary`, `/api/habits`, `/api/calendar`, `/api/widget/*`).
 
 ---
 
 ## Development
 
 ```bash
+# Python setup (for tests / local runs)
 uv venv .venv && uv pip install --python .venv/bin/python \
-    "fastapi>=0.115" "uvicorn[standard]>=0.30" pydantic pytest httpx
+    "fastapi>=0.115" "uvicorn[standard]>=0.30" "pydantic>=2.0" "pytest>=8.0" "httpx>=0.27"
 
-.venv/bin/python -m pytest -q          # 23 tests
-npm --prefix rehoboam/web run build    # rebuild the web UI
-npm --prefix rehoboam/web run dev      # HMR (expects the API on 8321)
-qmllint plasma/hal-octopus/contents/ui/*.qml
+# Verification
+.venv/bin/python -m pytest -q          # backend suite (23 tests)
+npm --prefix rehoboam/web run build    # build React UI -> rehoboam/static/
+npm --prefix rehoboam/web run lint     # run oxlint
+npm --prefix rehoboam/web run dev      # Vite HMR (proxies /api -> :8321)
 ```
 
-### The dev loop
+Use `./dev.sh` to run directly from the working tree against live edits (`./dev.sh --no-build`, `--window`, `--serve`, `--stop`), or isolate tests with a temporary DB:
 
 ```bash
-./dev.sh              # rebuild the web UI, restart the server, relaunch the app
-./dev.sh --no-build   # backend-only change: skip the vite build
-./dev.sh --stop       # stop dev mode, hand the port back to systemd
+REHOBOAM_DB_PATH=/tmp/scratch.db .venv/bin/python rehoboam_app.py --serve --no-exporter --port 9000
 ```
 
-`dev.sh` runs the repo code directly instead of the installed copy: it pauses
-`rehoboam.service`, frees port 8321, rebuilds `rehoboam/static`, copies the QML
-to the installed plasmoid, starts the server from the working tree and
-relaunches the app window. Then it health-checks the API and the served SPA.
+### Repository Layout
 
-It never restarts plasmashell. The plasmoid's files are updated on disk, so QML
-edits appear when you toggle the widget in the panel; everything else — all the
-data the widget displays — updates with no reload at all, because the widget is
-just an HTTP client of whichever server owns 8321.
-
-Point the app at a scratch database to experiment safely:
-
-```bash
-REHOBOAM_DB_PATH=/tmp/scratch.db .venv/bin/python rehoboam_app.py \
-    --serve --no-exporter --port 9000
+```text
+rehoboam_app.py        Single entrypoint (window, tray, headless server)
+rehoboam/              FastAPI server, SQLite layer, exporter thread, Qt window
+rehoboam/web/          React 19 + TypeScript 7 + Vite 8 + Tailwind CSS 4 source
+rehoboam/static/       Built SPA output (gitignored)
+plasma/hal-octopus/    KDE Plasma 6 QML panel widget
+cli/                   Terminal UI scripts (rehoboam, kanban, timew-ui) & assets
+docs/                  Architecture, Web UI, and DB audit notes
+tests/                 Backend pytest suite
 ```
 
-Tests never touch your real data: each points `REHOBOAM_DB_PATH` at a temp file
-and disables snapshot writes.
-
-Layout:
-
-    rehoboam_app.py          entry point
-    rehoboam/                python modules (flat, colocated)
-      web/                   React + Vite source
-      static/                build output (gitignored)
-    plasma/hal-octopus/      the Plasma widget
-    cli/                     bash TUI + assets
-    docs/                    ARCHITECTURE, WEB, DB_AUDIT
-    tests/                   pytest
-    install.sh               installer / uninstaller / backup + migration checks
-
----
-
-## Troubleshooting
-
-**Port 8321 already in use.** Something else holds it. The service refuses to
-start a second server rather than sharing the database:
-
-```bash
-ss -tlnp | grep 8321
-systemctl --user status rehoboam
-```
-
-If an old development server is the culprit, stop it. The installer deletes the
-legacy `rehoboam-front` and `rehoboam-exporter` units precisely so it cannot come
-back at login and steal the port.
-
-**Widget says OFFLINE.** It reports two failed polls in a row. Check the service,
-then the widget's *Service URL*:
-
-```bash
-curl -fsS http://127.0.0.1:8321/api/widget/state | head -c 200
-```
-
-**Window shows a generic Wayland icon.** The window identifies itself as app id
-`rehoboam`; KDE resolves the icon from `rehoboam.desktop`. Re-run the installer
-so the desktop entry and the hicolor icon are in place.
-
-**No window at all.** The Qt backend may be missing:
-
-```bash
-~/.local/share/rehoboam/.venv/bin/python -c "import qtpy; print(qtpy.API_NAME)"
-```
-
-`rehoboam-app --window` falls back to your browser rather than failing.
-
----
-
-## Limits
-
-Known and deliberate, roughly in priority order:
-
-- **Shelved tasks are TUI-only.** `/api/board` carries open tasks; the tasks the
-  dead-man switch postponed are reachable from the Postponed Shelf in the
-  terminal, but not from the web UI or the widget.
-- **The exporter polls at 1 Hz**, one `timew` subprocess per tick while tracking.
-  The honest fix is to let the client interpolate elapsed time from a start
-  timestamp and poll only on state change.
-- **Single user, localhost only.** No authentication because there is no remote
-  surface. Adding `--host` would require adding auth in the same commit.
-- **The widget requires the service.** By design: it is a client, so when the
-  service is down it shows offline instead of reading a stale file.
+Deep dives: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/WEB.md](docs/WEB.md) · [docs/DB_AUDIT.md](docs/DB_AUDIT.md)
 
 ---
 
 ## License
 
-Not chosen yet. Pick one before publishing — MIT or GPL-3.0 both fit a project
-that links against Timewarrior.
+Licensed under the **GNU General Public License v3.0 or later** ([GPL-3.0-or-later](LICENSE)), compatible with the Qt/PyQt6 desktop shell and the `GPL-2.0-or-later` Plasma widget (`plasma/hal-octopus`).

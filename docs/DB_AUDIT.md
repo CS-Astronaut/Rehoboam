@@ -1,4 +1,4 @@
-qq# Database Audit — REHOBOAM storage layer
+# Database Audit — REHOBOAM storage layer
 
 **Scope:** how tasks/groups/time-entries are stored and updated across
 `rehoboam_db.py` and its callers (TUI via `common.sh`, widget helper via
@@ -170,14 +170,9 @@ if the board grows ~100×:
 
 ## Recommended scope
 
-One coherent **storage-hardening pass**: **✅ RESOLVED** — all issues have been addressed in a single migration pass (schema version 2).
+One coherent **storage-hardening pass**: **✅ RESOLVED** — items A–E below were resolved in `user_version = 2`, and `user_version = 3` cleanly extended the database with calendar and postpone-order storage (alongside `habits.db` in `rehoboam_api.py`).
 
-> **Schema change log:**
-> - `user_version` is now explicitly versioned (currently v2).
-> - `tasks.is_postponed INTEGER NOT NULL DEFAULT 0` — added. Postponed tasks no longer change groups.
-> - `groups.name` is now `COLLATE NOCASE`.
-> - `time_entries` timestamps are now strict UTC.
-> - `time_entries` dropped the unused `timew_id` column.
-> - `time_entries` uses `UNIQUE(start)` to prevent double-counting of midnight splits.
-> - Position collisions on `move_task` are fixed.
-> - Interval matching now incorporates the TimeWarrior group tag as the primary matcher.
+> **Schema evolution log:**
+> - **v2:** `user_version` versioning introduced; `tasks.is_postponed` added (preserving `group_id`); `groups.name` made `COLLATE NOCASE`; `time_entries` standardized to strict UTC, unused `timew_id` dropped, and deduplicated via `UNIQUE(start)`; `move_task` resequences target positions; TimeWarrior group tags participate in interval matching.
+> - **v3 (current):** Added `calendar_document` (single-row JSON store for blocks, schemas, timers, and cached daily quote) and `task_postpone_ts` (`postponed_at` sidecar table) inside `rehoboam.db`, replacing legacy `~/.cache` JSON files with one-time auto-import.
+> - **Habits storage:** `habits` and `habit_completions` tables live in `~/.config/rehoboam/habits.db` (respecting `XDG_CONFIG_HOME` via `rehoboam_db.CONFIG_DIR`).
