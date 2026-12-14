@@ -100,8 +100,8 @@ Three tabs, persisted across restarts:
   templates), countdown timers, an optional daily quote.
 - **Overview** — the board: groups, open tasks, today's tracked time, a day
   timeline, a 30-day heatmap and a history chart.
-- **Habits** — boolean and numeric habits with streaks, a 7-day sparkline, and a
-  pixel-art garden that grows with your completions.
+- **Habits** — boolean and numeric habits with a 7-day rhythm ribbon, monthly
+  completion grids, and streak tracking.
 
 ### Plasma widget (HAL-Octopus)
 

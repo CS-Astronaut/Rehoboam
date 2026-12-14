@@ -10,11 +10,27 @@ export interface Habit {
   target?: number     // target quantity per day
   color: string       // tailwind CSS var token, e.g. '--color-blue'
   createdAt: string   // ISO date string YYYY-MM-DD
-  plantSpecies?: string // optional: 'fern' | 'bellflower' | 'mushroom' | 'vine' | 'succulent'
 }
 
 // key: "YYYY-MM-DD", value: true | number
 export type Completions = Record<string, boolean | number>
+
+export function isHabitHit(
+  value: boolean | number | undefined,
+  type: HabitType,
+  target = 1,
+): boolean {
+  if (!value) return false
+  return type === 'boolean' ? Boolean(value) : Number(value) >= target
+}
+
+export function isHabitDoneOn(
+  habit: Habit,
+  completions: Completions | undefined,
+  dateKey: string,
+): boolean {
+  return isHabitHit(completions?.[dateKey], habit.type, habit.target ?? 1)
+}
 
 const COLORS = [
   '--color-blue',
@@ -47,15 +63,11 @@ export function streak(completions: Completions, type: HabitType, target = 1): n
   const d = new Date(y, m - 1, day)
   
   // allow yesterday as the "current" day boundary
-  const val = completions[t]
-  const hitToday = type === 'boolean' ? !!val : (val as number) >= target
-  if (!hitToday) d.setDate(d.getDate() - 1)
+  if (!isHabitHit(completions[t], type, target)) d.setDate(d.getDate() - 1)
   
   while (true) {
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-    const v = completions[key]
-    const hit = type === 'boolean' ? !!v : (v as number) >= target
-    if (!hit) break
+    if (!isHabitHit(completions[key], type, target)) break
     count++
     d.setDate(d.getDate() - 1)
   }
@@ -67,7 +79,7 @@ export function bestStreak(completions: Completions, type: HabitType, target = 1
   const hitDays = Array.from(
     new Set(
       Object.entries(completions)
-        .filter(([_, val]) => (type === 'boolean' ? !!val : (val as number) >= target))
+        .filter(([, val]) => isHabitHit(val, type, target))
         .map(([dateStr]) => {
           const [y, m, d] = dateStr.split('-').map(Number)
           return Math.round(Date.UTC(y, m - 1, d) / 86400000)
@@ -98,7 +110,5 @@ export function bestStreak(completions: Completions, type: HabitType, target = 1
 
 /** Total completions ever */
 export function totalDone(completions: Completions, type: HabitType, target = 1): number {
-  return Object.values(completions).filter((v) =>
-    type === 'boolean' ? !!v : (v as number) >= target,
-  ).length
+  return Object.values(completions).filter((v) => isHabitHit(v, type, target)).length
 }

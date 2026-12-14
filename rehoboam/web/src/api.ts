@@ -1,3 +1,4 @@
+import type { Habit } from './lib/habits'
 import type {
   Board,
   CalendarBlock,
@@ -130,10 +131,10 @@ export const api = {
     del<{ ok: boolean }>(`/api/calendar/timers/${id}`),
 
   // Habits
-  habits: () => get<any[]>('/api/habits'),
-  addHabit: (habit: any) => post<{ status: string }>('/api/habits', habit),
+  habits: () => get<Habit[]>('/api/habits'),
+  addHabit: (habit: Habit) => post<{ status: string }>('/api/habits', habit),
   deleteHabit: (id: string) =>
-    fetch(`/api/habits/${id}`, { method: 'DELETE' }).then((r) => r.json()),
+    del<{ status: string }>(`/api/habits/${id}`),
   completions: (habitId: string) =>
     get<Record<string, number>>(`/api/habits/${habitId}/completions`),
   setCompletion: (habitId: string, date: string, value: number | null) =>
