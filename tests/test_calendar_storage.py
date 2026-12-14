@@ -88,3 +88,10 @@ def test_legacy_postpone_file_is_imported_once(cache):
 
     assert rehoboam_api._load_postpone_times() == {5: "2026-01-01 10:00:00"}
     assert not path.exists() and path.with_suffix(".json.imported").exists()
+
+
+def test_legacy_paths_point_at_the_old_cache_root(cache):
+    """The pre-v3 files sat in $XDG_CACHE_HOME directly, not in its rehoboam/
+    subdirectory. Pointing the import at the new dir silently imports nothing."""
+    assert Path(rehoboam_api.CALENDAR_SIDECAR_FILE).parent.name != "rehoboam"
+    assert Path(rehoboam_api.POSTPONE_TS_FILE).parent.name != "rehoboam"

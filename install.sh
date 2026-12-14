@@ -194,16 +194,28 @@ copy_project() {
         echo "          must not contain this script's own tree" >&2
         exit 1
     fi
+    # Preserve the virtualenv across upgrades: recreating it re-downloads
+    # ~250 MB of Qt wheels for nothing.
+    local venv_keep=""
+    if [ -d "$PREFIX/.venv" ]; then
+        venv_keep="$(mktemp -d)"
+        mv "$PREFIX/.venv" "$venv_keep/.venv"
+        say "keeping the existing virtualenv"
+    fi
+
     rm -rf "$PREFIX"
     mkdir -p "$PREFIX"
     tar -C "$SCRIPT_DIR" -cf - \
         --exclude=.git --exclude=__pycache__ --exclude=.venv \
         --exclude=node_modules --exclude=.hermes --exclude=install.sh \
         . | tar -C "$PREFIX" -xf -
+    if [ -n "$venv_keep" ]; then
+        mv "$venv_keep/.venv" "$PREFIX/.venv"
+        rmdir "$venv_keep" 2>/dev/null || true
+    fi
     chmod +x "$PREFIX"/cli/*.sh "$PREFIX"/*.py 2>/dev/null || true
     say "installed tree at $PREFIX"
 }
-
 install_python_deps() {
     echo "[4/6] Creating the app virtualenv"
     python3 -m venv "$VENV" >/dev/null 2>&1 || {

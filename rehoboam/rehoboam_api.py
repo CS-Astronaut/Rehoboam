@@ -44,13 +44,20 @@ import rehoboam_exporter  # no cycle: exporter imports rehoboam_db only
 
 SNAPSHOT_MAX_AGE = 5  # seconds before the live payload is considered stale
 # Legacy import paths only. Both stores now live in the SQLite DB (calendar
-# document row, task_postpone_ts table): they used to sit in the cache
-# directory, where a cache clean silently deleted real data. Read once, then
-# renamed to *.imported.
-POSTPONE_TS_FILE = os.path.join(rehoboam_db.CACHE_DIR, "rehoboam_postponed.json")
+# document row, task_postpone_ts table): they used to sit directly in the cache
+# directory root, where a cache clean silently deleted real data. Read once,
+# then renamed to *.imported.
+#
+# These must NOT use rehoboam_db.CACHE_DIR — that is the new
+# $XDG_CACHE_HOME/rehoboam subdirectory. The old files were one level up.
+LEGACY_CACHE_DIR = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+POSTPONE_TS_FILE = os.environ.get(
+    "REHOBOAM_POSTPONE_FILE",
+    os.path.join(LEGACY_CACHE_DIR, "rehoboam_postponed.json"),
+)
 CALENDAR_SIDECAR_FILE = os.environ.get(
     "REHOBOAM_CALENDAR_FILE",
-    os.path.join(rehoboam_db.CACHE_DIR, "calendar_sidecar.json"),
+    os.path.join(LEGACY_CACHE_DIR, "calendar_sidecar.json"),
 )
 # Opt-in external request. Empty by default: a personal time tracker should not
 # phone a third party unless the user asks it to. Set REHOBOAM_QUOTE_URL to
