@@ -136,6 +136,11 @@ PlasmoidItem {
                     if (st.error) {
                         root.actionError = st.error;
                         errorTimer.restart();
+                    } else if (root.actionError !== "") {
+                        // A good state payload proves the service is reachable,
+                        // so an error from a transient blip (service restarting,
+                        // old server answering 404) must not stick on screen.
+                        root.actionError = "";
                     }
                 } catch (err) {
                     root.offlineStreak++;
@@ -171,7 +176,8 @@ PlasmoidItem {
                         groupCombo.editText = "";
                     }
                 } catch (e) {
-                    root.actionError = "Failed to load groups: " + out;
+                    root.actionError = "Failed to load groups: "
+                        + (out !== "" ? out : (data.stderr ? data.stderr.trim() : "no response"));
                     errorTimer.restart();
                 }
                 return;

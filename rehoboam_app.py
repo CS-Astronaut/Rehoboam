@@ -13,6 +13,8 @@ import argparse
 import socket
 import sys
 import threading
+import time
+import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -41,10 +43,37 @@ def is_rehoboam(port: int) -> bool:
 
 
 def open_window(url: str) -> int:
+    """Open the app in a native window, or fall back to the user's browser.
+
+    pywebview needs a GTK or Qt backend in this venv. When neither imports, the
+    app must not die with a traceback: opening the URL is strictly better than
+    nothing, and the service is already running behind it.
+    """
     import webview
 
+    # Tell pywebview which backend to use so it does not print a GTK import
+    # traceback on every launch on a Qt/KDE system.
+    gui = None
+    try:
+        import qtpy  # noqa: F401
+
+        gui = "qt"
+    except ImportError:
+        pass
+
     webview.create_window("Rehoboam", url, width=1280, height=860)
-    webview.start()
+    try:
+        webview.start(gui=gui)
+    except Exception as exc:  # WebViewException, plus whatever the backend raises
+        print(f"could not open a native window: {exc}", file=sys.stderr)
+        print(f"opening {url} in your browser instead", file=sys.stderr)
+        webbrowser.open(url)
+        print("press Ctrl+C to stop the service", file=sys.stderr)
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
     return 0
 
 

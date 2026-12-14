@@ -9,6 +9,7 @@
 #   ./install.sh --no-autostart      don't enable the systemd user unit
 #   ./install.sh --no-build          reuse an existing rehoboam/static build
 #   ./install.sh --no-restart        don't restart plasmashell afterwards
+#   ./install.sh --no-window         skip the ~250 MB Qt backend for --window
 #   ./install.sh --uninstall         remove installed artifacts
 #   ./install.sh --uninstall --purge also delete the config, DB and caches
 set -euo pipefail
@@ -31,6 +32,7 @@ DO_PLASMOID=1
 DO_AUTOSTART=1
 DO_BUILD=1
 DO_RESTART=1
+DO_WINDOW=1
 
 usage() {
     awk 'NR==2{f=1} f{if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print}' "${BASH_SOURCE[0]}"
@@ -46,6 +48,7 @@ while [ $# -gt 0 ]; do
         --no-autostart) DO_AUTOSTART=0; shift ;;
         --no-build) DO_BUILD=0; shift ;;
         --no-restart) DO_RESTART=0; shift ;;
+        --no-window) DO_WINDOW=0; shift ;;
         --help|-h) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -221,8 +224,13 @@ install_python_deps() {
         fi
     done
     # pywebview gives --window a real native window instead of a browser tab.
-    "$py" -m pip install --quiet "pywebview>=5.0" 2>/dev/null ||
-        say "[WARN] pywebview unavailable — --window will run headless"
+    # It needs a GUI backend: the Qt wheels are self-contained, so no system
+    # dev packages are involved (the GTK path needs PyGObject + headers).
+    if [ "$DO_WINDOW" -eq 1 ]; then
+        if ! "$py" -m pip install --quiet "pywebview>=5.0" "pyqt6" "pyqt6-webengine" "qtpy"; then
+            say "[WARN] window backend unavailable — --window will open a browser instead"
+        fi
+    fi
     say "python deps ready ($("$py" -V 2>&1))"
 }
 
