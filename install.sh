@@ -207,16 +207,23 @@ install_python_deps() {
         echo "  [ERROR] python3 -m venv failed — install python3-venv" >&2
         exit 1
     }
-    "$VENV/bin/python" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-    if ! "$VENV/bin/python" -m pip install --quiet \
-        "fastapi>=0.115" "uvicorn[standard]>=0.30" "pydantic>=2.0"; then
-        echo "  [ERROR] could not install python dependencies" >&2
-        exit 1
-    fi
+    local py="$VENV/bin/python"
+    "$py" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
+
+    # One requirement per invocation. Resolving all three at once made pip
+    # backtrack through every pydantic 2.x release and give up with a
+    # ResolutionImpossible that named pip's dead ends instead of the real cause.
+    local req
+    for req in "fastapi>=0.115" "uvicorn[standard]>=0.30" "pydantic>=2.0"; do
+        if ! "$py" -m pip install --quiet "$req"; then
+            echo "  [ERROR] could not install $req" >&2
+            exit 1
+        fi
+    done
     # pywebview gives --window a real native window instead of a browser tab.
-    "$VENV/bin/python" -m pip install --quiet "pywebview>=5.0" 2>/dev/null ||
+    "$py" -m pip install --quiet "pywebview>=5.0" 2>/dev/null ||
         say "[WARN] pywebview unavailable — --window will run headless"
-    say "python deps ready"
+    say "python deps ready ($("$py" -V 2>&1))"
 }
 
 install_plasmoid() {
@@ -318,6 +325,12 @@ EOF
 }
 
 verify_service() {
+    if [ "$DO_AUTOSTART" -eq 0 ]; then
+        # Nothing was started, so anything answering on the port belongs to a
+        # different install or an old dev server — checking it would be a lie.
+        say "[INFO] autostart disabled — start it with: rehoboam-app --serve"
+        return 0
+    fi
     local tries=20
     while [ "$tries" -gt 0 ]; do
         if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/api/board" >/dev/null 2>&1; then
@@ -336,13 +349,26 @@ verify_service() {
 restart_plasmashell() {
     [ "$DO_PLASMOID" -eq 1 ] && [ "$DO_RESTART" -eq 1 ] || return 0
     pgrep -x plasmashell >/dev/null 2>&1 || { say "[INFO] plasmashell not running — skipping restart"; return 0; }
-    say "[INFO] restarting plasmashell"
+
     rm -rf "$HOME/.cache/plasma" "$HOME/.cache/qmlcache" "$HOME/.cache/plasma_theme_"* 2>/dev/null || true
-    pkill -x plasmashell || true
-    sleep 1
-    nohup plasmashell --replace >/dev/null 2>&1 < /dev/null &
-    sleep 4
-    pgrep -x plasmashell >/dev/null 2>&1 || echo "  [WARN] plasmashell did not come back up"
+
+    # Prefer the user unit: it owns the session environment, so the shell comes
+    # back even from a shell that has no WAYLAND_DISPLAY/DISPLAY of its own.
+    if command -v systemctl >/dev/null 2>&1 &&
+        systemctl --user cat plasma-plasmashell >/dev/null 2>&1; then
+        say "[INFO] restarting plasmashell via systemd"
+        systemctl --user restart plasma-plasmashell >/dev/null 2>&1 || true
+        sleep 4
+    else
+        say "[INFO] restarting plasmashell"
+        pkill -x plasmashell || true
+        sleep 1
+        nohup plasmashell --replace >/dev/null 2>&1 < /dev/null &
+        sleep 4
+    fi
+
+    pgrep -x plasmashell >/dev/null 2>&1 ||
+        echo "  [WARN] plasmashell is not running — start it: systemctl --user start plasma-plasmashell" >&2
 }
 
 # ---------------------------------------------------------------------------
