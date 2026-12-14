@@ -671,9 +671,6 @@ export function BoardView({
             </button>
           ))}
         </div>
-        <span className="ml-auto text-[11px] text-dim">
-          click to select · ctrl/cmd-click to multi-select · shift-click for range · drag to move · right-click for calendar
-        </span>
       </div>
 
       {selection.size > 0 && (
