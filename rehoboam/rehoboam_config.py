@@ -37,7 +37,7 @@ sys.path.insert(0, SCRIPT_DIR)
 import rehoboam_db  # noqa: E402
 import rehoboam_exporter  # noqa: E402
 
-CONFIG_DIR = os.path.expanduser("~/.config/rehoboam")
+CONFIG_DIR = rehoboam_db.CONFIG_DIR
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config")
 
 
@@ -71,6 +71,8 @@ def save_config(data):
 
 
 def get_timew_value(key):
+    if not rehoboam_db.TIMEW_AVAILABLE:
+        return ""
     out = subprocess.run(["timew", "config"], capture_output=True, text=True).stdout
     for line in out.splitlines():
         if " = " in line:
@@ -110,21 +112,29 @@ def set_config(key, value):
 
 
 def set_timew_config(key, value):
+    if not rehoboam_db.TIMEW_AVAILABLE:
+        return
     subprocess.run(["timew", "config", key, expand_path(value)],
                    input="yes\n", text=True, check=False)
 
 
 def timew_start(group, task):
+    if not rehoboam_db.TIMEW_AVAILABLE:
+        return
     subprocess.run(["timew", "start", expand_path(group)], check=False)
     subprocess.run(["timew", "annotate", "@1", expand_path(task)], check=False)
 
 
 def timew_switch(group, task):
+    if not rehoboam_db.TIMEW_AVAILABLE:
+        return
     subprocess.run(["timew", "stop"], check=False)
     timew_start(group, task)
 
 
 def timew_stop():
+    if not rehoboam_db.TIMEW_AVAILABLE:
+        return
     subprocess.run(["timew", "stop"], check=False)
 
 

@@ -1,23 +1,41 @@
 """
-rehoboam_db.py — SQLite Database Layer for REHOBOAM.
+rehoboam_db.py — SQLite database layer for REHOBOAM.
 
-Manages SQLite database storage (~/.config/rehoboam/rehoboam.db) for tasks and groups,
-and imports tracked TimeWarrior intervals into the time_entries table.
+Manages SQLite storage for tasks, groups and tracked intervals. Paths respect
+the XDG base directories:
+    $XDG_CONFIG_HOME/rehoboam/rehoboam.db     (default ~/.config/rehoboam)
+    $XDG_CACHE_HOME/rehoboam/                 (default ~/.cache/rehoboam)
+with REHOBOAM_DB_PATH overriding the database location outright.
 """
 
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import List, Dict, Tuple, Optional
 
+
+def _xdg(var: str, fallback: str) -> str:
+    """$VAR if set, else the XDG default relative to $HOME."""
+    value = os.environ.get(var)
+    if value:
+        return value
+    return os.path.join(os.path.expanduser("~"), fallback)
+
+
+CONFIG_DIR = os.path.join(_xdg("XDG_CONFIG_HOME", ".config"), "rehoboam")
+CACHE_DIR = os.path.join(_xdg("XDG_CACHE_HOME", ".cache"), "rehoboam")
+
 def load_env_config() -> None:
-    """Loads KEY=VALUE entries from ~/.config/rehoboam/config into os.environ
-    (only for keys not already set by the caller's environment). The file is
-    written shell-quoted by rehoboam_config.py, so quotes are stripped here."""
-    path = os.path.expanduser("~/.config/rehoboam/config")
+    """Loads KEY=VALUE entries from $XDG_CONFIG_HOME/rehoboam/config into
+    os.environ (only for keys not already set by the caller's environment).
+    The file is written shell-quoted by rehoboam_config.py, so quotes are
+    stripped here."""
+    path = str(Path(CONFIG_DIR) / "config")
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -37,9 +55,13 @@ def load_env_config() -> None:
 
 load_env_config()
 
-DB_PATH = os.getenv("REHOBOAM_DB_PATH", os.path.expanduser("~/.config/rehoboam/rehoboam.db"))
+DB_PATH = os.getenv("REHOBOAM_DB_PATH", os.path.join(CONFIG_DIR, "rehoboam.db"))
 
 DEFAULT_GROUPS = ("todo", "other")
+
+# TimeWarrior is optional: without it the board still works, only live
+# tracking is unavailable. Checked once at import.
+TIMEW_AVAILABLE = shutil.which("timew") is not None
 
 
 def get_db_connection() -> sqlite3.Connection:
@@ -235,7 +257,7 @@ def get_hidden_groups() -> set:
     Matching is case-insensitive; a missing key or file yields an empty set.
     """
     global _HIDDEN_CACHE
-    path = os.path.expanduser("~/.config/rehoboam/config")
+    path = os.path.join(CONFIG_DIR, "config")
     try:
         mtime = os.path.getmtime(path)
     except OSError:
@@ -280,7 +302,7 @@ def get_board_settings() -> Dict[str, float]:
     like get_hidden_groups(); unknown or invalid values fall back to defaults.
     """
     global _BOARD_SETTINGS_CACHE
-    path = os.path.expanduser("~/.config/rehoboam/config")
+    path = os.path.join(CONFIG_DIR, "config")
     try:
         mtime = os.path.getmtime(path)
     except OSError:

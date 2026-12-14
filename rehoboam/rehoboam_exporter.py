@@ -42,7 +42,7 @@ sys.path.insert(0, SCRIPT_DIR)
 
 import rehoboam_db  # noqa: E402
 
-LOCK_FILE = os.path.expanduser("~/.cache/rehoboam_widget.lock")
+LOCK_FILE = os.path.join(rehoboam_db.CACHE_DIR, "exporter.lock")
 
 # In-process live state. The API reads this instead of a snapshot file: the
 # exporter runs as a thread of the API process, so there is nothing to hand
@@ -153,6 +153,8 @@ def _store(payload):
 
 
 def read_timew_export():
+    if not rehoboam_db.TIMEW_AVAILABLE:
+        return []
     res = subprocess.run(
         ["timew", "export", ":day"],
         capture_output=True, text=True, check=True
@@ -285,13 +287,15 @@ def run_loop(stop=None):
             # A cheap dom.active query on every idle tick still catches a fresh
             # start within ~1s, keeping the widget's optimistic window intact.
             if last_active_start is None and tick % IDLE_RECHECK_TICKS != 0:
-                try:
-                    active = subprocess.run(
-                        ["timew", "get", "dom.active"],
-                        capture_output=True, text=True, timeout=2
-                    ).stdout.strip() == "1"
-                except Exception:
-                    active = False
+                active = False
+                if rehoboam_db.TIMEW_AVAILABLE:
+                    try:
+                        active = subprocess.run(
+                            ["timew", "get", "dom.active"],
+                            capture_output=True, text=True, timeout=2
+                        ).stdout.strip() == "1"
+                    except Exception:
+                        active = False
                 if not active:
                     stop.wait(POLL_SECONDS)
                     continue

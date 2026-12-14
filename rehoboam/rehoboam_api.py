@@ -47,18 +47,18 @@ SNAPSHOT_MAX_AGE = 5  # seconds before the live payload is considered stale
 # naive-UTC format as tasks.updated_at). tasks.updated_at is bumped by
 # postpone_task but also by later description edits, so this sidecar is what
 # lets the board order the postponed stack by actual postpone time.
-POSTPONE_TS_FILE = os.path.expanduser("~/.cache/rehoboam_postponed.json")
+POSTPONE_TS_FILE = os.path.join(rehoboam_db.CACHE_DIR, "rehoboam_postponed.json")
 # calendar-independent sidecar (no SQLite schema changes). Lives beside the
 # postpone sidecar; task blocks, schemas, countdown timers, and the quote are
 # kept here so the Calendar page never touches the board database directly.
 CALENDAR_SIDECAR_FILE = os.environ.get(
     "REHOBOAM_CALENDAR_FILE",
-    os.path.expanduser("~/.cache/calendar_sidecar.json"),
+    os.path.join(rehoboam_db.CACHE_DIR, "calendar_sidecar.json"),
 )
-QUOTE_URL = os.environ.get(
-    "REHOBOAM_QUOTE_URL",
-    "https://zenquotes.io/api/today",
-)
+# Opt-in external request. Empty by default: a personal time tracker should not
+# phone a third party unless the user asks it to. Set REHOBOAM_QUOTE_URL to
+# enable it (e.g. https://zenquotes.io/api/today).
+QUOTE_URL = os.environ.get("REHOBOAM_QUOTE_URL", "")
 QUOTE_REFRESH_SECONDS = int(
     os.environ.get("REHOBOAM_QUOTE_REFRESH_SECONDS", "3600")
 )
@@ -72,7 +72,7 @@ STARTED_AT_TTL = 10  # seconds to cache the timew export used for started_at
 
 app = FastAPI(title="rehoboam-front API", docs_url="/api/docs")
 
-HABITS_DB_PATH = os.path.expanduser("~/.config/rehoboam/habits.db")
+HABITS_DB_PATH = os.path.join(rehoboam_db.CONFIG_DIR, "habits.db")
 
 def _init_habits_db():
     os.makedirs(os.path.dirname(HABITS_DB_PATH), exist_ok=True)
@@ -109,6 +109,10 @@ _init_habits_db()
 def _habits_db() -> sqlite3.Connection:
     conn = sqlite3.connect(HABITS_DB_PATH)
     conn.row_factory = sqlite3.Row
+    # Same pragmas as the board DB: WAL + busy timeout on every connection,
+    # otherwise a second writer turns into intermittent "database is locked".
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA busy_timeout = 3000;")
     return conn
 
 
@@ -993,6 +997,8 @@ def _save_calendar(data: dict[str, Any]) -> None:
 
 
 def _quote_is_stale(data: dict[str, Any]) -> bool:
+    if not QUOTE_URL:
+        return False
     if not data.get("quote"):
         return True
     fetched_at = data.get("quote_fetched_at")
@@ -1009,6 +1015,8 @@ def _quote_is_stale(data: dict[str, Any]) -> bool:
 
 
 def _fetch_quote_of_the_day() -> Optional[dict[str, str]]:
+    if not QUOTE_URL:
+        return None
     request = urllib.request.Request(
         QUOTE_URL,
         headers={

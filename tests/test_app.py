@@ -9,7 +9,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rehoboam"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import rehoboam_api  # noqa: E402
+import rehoboam_db  # noqa: E402
 import rehoboam_exporter  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_run_loop_refuses_when_lock_is_held(tmp_path, monkeypatch):
@@ -58,3 +61,36 @@ def test_run_loop_exits_on_stop_event(monkeypatch, tmp_path):
     t.join(timeout=5)
     assert not t.is_alive()
     assert done == [0]
+
+
+def test_board_works_without_timew(monkeypatch):
+    """timew is optional: no timew, no crash, just no live intervals."""
+    monkeypatch.setattr(rehoboam_db, "TIMEW_AVAILABLE", False)
+    assert rehoboam_exporter.read_timew_export() == []
+
+
+def test_quote_is_opt_in(monkeypatch):
+    """No third-party request unless the operator sets REHOBOAM_QUOTE_URL."""
+    monkeypatch.setattr(rehoboam_api, "QUOTE_URL", "")
+    assert rehoboam_api._fetch_quote_of_the_day() is None
+
+
+def test_paths_respect_xdg(tmp_path):
+    """A second instance / a test run can be redirected via XDG_*, not $HOME."""
+    import subprocess
+
+    env = {
+        **os.environ,
+        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+    }
+    env.pop("REHOBOAM_DB_PATH", None)
+    out = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, 'rehoboam');"
+         "import rehoboam_db as d; print(d.CONFIG_DIR); print(d.CACHE_DIR)"],
+        env=env, capture_output=True, text=True, cwd=str(ROOT),
+    )
+    lines = out.stdout.strip().splitlines()
+    assert lines[0] == str(tmp_path / "cfg" / "rehoboam")
+    assert lines[1] == str(tmp_path / "cache" / "rehoboam")
