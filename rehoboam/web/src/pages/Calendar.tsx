@@ -100,6 +100,14 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (target.isContentEditable) return true
+  return target.closest('[contenteditable="true"]') !== null
+}
+
 function layoutDayBlocks(dayBlocks: CalendarBlock[]): PositionedSegment[] {
   const segments = dayBlocks
     .map((block) => segmentForDay(block, block.date))
@@ -174,6 +182,34 @@ export function Calendar() {
     const timer = setTimeout(() => setNotice(null), 4500)
     return () => clearTimeout(timer)
   }, [notice])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+        return
+      }
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      if (
+        editor !== null ||
+        context !== null ||
+        schemaModalOpen ||
+        createDragRef.current !== null ||
+        moveDragRef.current !== null ||
+        resizeDragRef.current !== null ||
+        isEditableTarget(event.target) ||
+        document.querySelector('[role="menu"]') !== null
+      ) {
+        return
+      }
+      event.preventDefault()
+      setWeekStart((current) =>
+        shiftDayKey(current, event.key === 'ArrowLeft' ? -7 : 7),
+      )
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [editor, context, schemaModalOpen])
 
   const updateDraft = (next: TaskDraft | null) => {
     draftRef.current = next

@@ -78,6 +78,8 @@ export function WeekHeader({
             <button
               type="button"
               aria-label="previous week"
+              aria-keyshortcuts="ArrowLeft"
+              title="Previous week (←)"
               onClick={onPrev}
               className="rounded-md px-2 py-1 text-xs text-dim transition-colors hover:bg-panel hover:text-fg"
             >
@@ -93,6 +95,8 @@ export function WeekHeader({
             <button
               type="button"
               aria-label="next week"
+              aria-keyshortcuts="ArrowRight"
+              title="Next week (→)"
               onClick={onNext}
               className="rounded-md px-2 py-1 text-xs text-dim transition-colors hover:bg-panel hover:text-fg"
             >
