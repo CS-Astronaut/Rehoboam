@@ -166,7 +166,7 @@ export function Calendar() {
   useEffect(() => {
     const scroll = scrollRef.current
     if (!scroll) return
-    scroll.scrollTop = 8 * HOUR_HEIGHT
+    scroll.scrollTop = 8 * HOUR_HEIGHT - 12
   }, [])
 
   useEffect(() => {
@@ -626,9 +626,13 @@ export function Calendar() {
       <div className="flex h-full w-full flex-col overflow-hidden bg-bg">
         <WeekHeader
           weekStart={weekStart}
+          schemas={schemas}
           onPrev={() => setWeekStart((current) => shiftDayKey(current, -7))}
           onNext={() => setWeekStart((current) => shiftDayKey(current, 7))}
           onToday={() => setWeekStart(weekStartOf(new Date()))}
+          onApplySchema={(schema) => void applySchema(schema)}
+          onDeleteSchema={(schemaId) => void deleteSchema(schemaId)}
+          onSaveSchema={() => setSchemaModalOpen(true)}
         />
 
         <div
@@ -650,8 +654,10 @@ export function Calendar() {
                 {Array.from({ length: 24 }, (_, hour) => (
                   <span
                     key={hour}
-                    className="absolute right-2 text-[10px] tabular-nums text-dim"
-                    style={{ top: hour * HOUR_HEIGHT + 2 }}
+                    className={`absolute right-2 text-[10px] leading-none tabular-nums text-dim ${
+                      hour === 0 ? 'top-0.5' : '-translate-y-1/2'
+                    }`}
+                    style={hour === 0 ? undefined : { top: hour * HOUR_HEIGHT }}
                   >
                     {String(hour).padStart(2, '0')}:00
                   </span>
@@ -673,13 +679,13 @@ export function Calendar() {
                       isToday ? 'bg-blue/[0.025]' : ''
                     }`}
                   >
-                    {HALF_HOURS.map((half) => (
+                    {HALF_HOURS.filter((half) => half > 0).map((half) => (
                       <div
                         key={half}
                         className={`pointer-events-none absolute right-0 left-0 ${
                           half % 2 === 0
                             ? 'border-t border-line/70'
-                            : 'border-t border-dashed border-line/45'
+                            : 'border-t border-dashed border-line/40'
                         }`}
                         style={{ top: half * (HOUR_HEIGHT / 2) }}
                       />
