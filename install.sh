@@ -24,6 +24,7 @@ BIN_DIR="$HOME/.local/bin"
 UNIT_NAME="rehoboam.service"
 UNIT_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME"
 DESKTOP_PATH="$HOME/.local/share/applications/rehoboam.desktop"
+AUTOSTART_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/rehoboam-tray.desktop"
 PORT="${REHOBOAM_PORT:-8321}"
 
 DO_UNINSTALL=0
@@ -326,7 +327,25 @@ Icon=$PLASMOID_ID
 Terminal=false
 Categories=Utility;Office;
 Keywords=time;tasks;timewarrior;kanban;
+StartupWMClass=rehoboam
 EOF
+
+    # Login autostart: the window stays hidden in the tray. The API itself is
+    # the systemd service, so this process only attaches and shows the icon.
+    if [ "$DO_AUTOSTART" -eq 1 ]; then
+        mkdir -p "$(dirname "$AUTOSTART_PATH")"
+        cat > "$AUTOSTART_PATH" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Rehoboam
+Comment=Rehoboam in the system tray
+Exec=$BIN_DIR/rehoboam-app --tray
+Icon=$PLASMOID_ID
+Terminal=false
+X-KDE-autostart-after=panel
+X-GNOME-Autostart-enabled=true
+EOF
+    fi
 
     write_unit
     if [ "$DO_AUTOSTART" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
@@ -419,7 +438,7 @@ uninstall() {
     fi
     rm -f "$UNIT_PATH"
     command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload >/dev/null 2>&1 || true
-    rm -f "$DESKTOP_PATH"
+    rm -f "$DESKTOP_PATH" "$AUTOSTART_PATH"
 
     if command -v kpackagetool6 >/dev/null 2>&1; then
         kpackagetool6 -t Plasma/Applet -r "$PLASMOID_ID" >/dev/null 2>&1 || true

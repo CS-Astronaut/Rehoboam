@@ -7,6 +7,7 @@ the only writer of the SQLite DB besides the API's own request handlers.
 
     rehoboam-app --serve          headless: API + exporter (systemd uses this)
     rehoboam-app --window         native window; attaches to a running service
+    rehoboam-app --tray           same, but starts hidden in the system tray
     rehoboam-app --no-exporter    API only (tests)
 """
 import argparse
@@ -42,29 +43,18 @@ def is_rehoboam(port: int) -> bool:
         return False
 
 
-def open_window(url: str) -> int:
+def open_window(url: str, start_hidden: bool = False) -> int:
     """Open the app in a native window, or fall back to the user's browser.
 
-    pywebview needs a GTK or Qt backend in this venv. When neither imports, the
-    app must not die with a traceback: opening the URL is strictly better than
-    nothing, and the service is already running behind it.
+    The Qt shell sets the Wayland app_id (so KDE shows the real icon) and owns
+    the tray icon. When Qt is unusable the app must not die with a traceback:
+    opening the browser is better than nothing, since the service is running.
     """
-    import webview
-
-    # Tell pywebview which backend to use so it does not print a GTK import
-    # traceback on every launch on a Qt/KDE system.
-    gui = None
     try:
-        import qtpy  # noqa: F401
+        import rehoboam_window
 
-        gui = "qt"
-    except ImportError:
-        pass
-
-    webview.create_window("Rehoboam", url, width=1280, height=860)
-    try:
-        webview.start(gui=gui)
-    except Exception as exc:  # WebViewException, plus whatever the backend raises
+        return rehoboam_window.run(url, start_hidden=start_hidden)
+    except Exception as exc:
         print(f"could not open a native window: {exc}", file=sys.stderr)
         print(f"opening {url} in your browser instead", file=sys.stderr)
         webbrowser.open(url)
@@ -92,6 +82,7 @@ def main() -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--serve", action="store_true", help="headless API + exporter")
     mode.add_argument("--window", action="store_true", help="native window (default)")
+    mode.add_argument("--tray", action="store_true", help="start hidden in the system tray")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-exporter", action="store_true", help="skip the timew poller")
     args = ap.parse_args()
@@ -110,7 +101,7 @@ def main() -> int:
             return 1
         # Window mode attaches: the systemd service owns the process and the
         # exporter, so only the webview is started here.
-        return open_window(url)
+        return open_window(url, start_hidden=args.tray)
 
     stop = threading.Event()
     if not args.no_exporter:
@@ -142,7 +133,7 @@ def main() -> int:
     )
     threading.Thread(target=server.run, name="uvicorn", daemon=True).start()
     try:
-        return open_window(url)
+        return open_window(url, start_hidden=args.tray)
     finally:
         stop.set()
         server.should_exit = True

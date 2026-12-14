@@ -29,12 +29,16 @@ afterwards — see **Your data** below.
 ## Run
 
     rehoboam-app --window     desktop window
+    rehoboam-app --tray       same, but starts hidden in the system tray
     rehoboam-app --serve      headless service (this is what systemd runs)
     rehoboam                  terminal UI
     http://127.0.0.1:8321     the app in a browser
 
-`--window` attaches to an already-running service instead of starting a second
-one, so the desktop launcher works whether or not systemd got there first.
+`--window` and `--tray` attach to an already-running service instead of starting
+a second one, so the desktop launcher works whether or not systemd got there
+first. Closing the window hides it; Quit lives in the tray menu. The installer
+adds a login autostart entry that runs `--tray`, so the icon is in your panel
+from login without a window stealing focus.
 
 ## Your data
 
