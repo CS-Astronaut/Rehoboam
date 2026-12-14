@@ -1,15 +1,15 @@
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
 
+// Build output lands inside the python package so `rehoboam-app --serve` mounts
+// it as static files at /. No dev proxy in the shipped path: dev mode runs
+// rehoboam-app on 8321 and opens it directly.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  server: {
-    proxy: {
-      '/api': {
-        target: 'http://127.0.0.1:8321',
-        changeOrigin: true,
-      },
-    },
+  build: {
+    outDir: fileURLToPath(new URL('../static', import.meta.url)),
+    emptyOutDir: true,
   },
 })

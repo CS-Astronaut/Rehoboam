@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 # All Rehoboam python modules are colocated in this directory. Inserting it
@@ -339,51 +340,17 @@ def _utc_bounds(begin_local: date, end_local: date) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# placeholder pages (the dashboard UI lives on the Vite server, :5173 in dev)
+# web app (mounted at the end of this module — see the bottom of the file)
 # ---------------------------------------------------------------------------
 
-_FAVICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-<circle cx="16" cy="16" r="15" fill="#1a1b26"/>
-<circle cx="16" cy="16" r="11" fill="none" stroke="#7aa2f7" stroke-width="2"/>
-<circle cx="16" cy="16" r="5" fill="#7dcfff"/>
-</svg>"""
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-_INDEX_HTML = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>REHOBOAM — API</title>
-<style>
-  body { margin:0; height:100vh; display:grid; place-items:center;
-         background:#1a1b26; color:#c0caf5;
-         font-family:ui-monospace,Menlo,Consolas,monospace; }
-  .card { text-align:center; border:1px solid #2f334d; background:#1f2335;
-          padding:2.5rem 3rem; border-radius:12px; }
-  h1 { letter-spacing:.35em; color:#7aa2f7; font-size:1rem; margin:0 0 1rem; }
-  p { color:#565f89; font-size:.8rem; margin:.4rem 0; }
-  a { color:#7dcfff; text-decoration:none; }
-  a:hover { text-decoration:underline; }
-</style>
-</head>
-<body>
-<div class="card">
-  <h1>REHOBOAM</h1>
-  <p style="color:#9ece6a">● API is running</p>
-  <p><a href="/api/docs">API docs</a></p>
-  <p>dashboard UI: <a href="http://localhost:5173">localhost:5173</a> (npm run web)</p>
-</div>
-</body>
-</html>"""
-
-
-@app.get("/", include_in_schema=False)
-def index() -> HTMLResponse:
-    return HTMLResponse(_INDEX_HTML)
-
-
-@app.get("/favicon.ico", include_in_schema=False)
-def favicon() -> Response:
-    return Response(content=_FAVICON_SVG, media_type="image/svg+xml")
+_NO_BUILD_HTML = """<!doctype html><html><body
+ style="background:#1a1b26;color:#c0caf5;font-family:ui-monospace,monospace;padding:3rem">
+<h1 style="color:#7aa2f7;letter-spacing:.35em">REHOBOAM</h1>
+<p>The API is running, but the web build is missing.</p>
+<p>Build it with:<br><code>npm --prefix rehoboam/web run build</code></p>
+</body></html>"""
 
 
 # ---------------------------------------------------------------------------
@@ -1779,3 +1746,19 @@ def delete_calendar_timer(timer_id: str) -> dict:
             )
         _save_calendar(data)
     return {"ok": True, "deleted": timer_id}
+
+
+# ---------------------------------------------------------------------------
+# SPA mount — MUST stay last. FastAPI matches routes in registration order, so
+# anything registered after this is shadowed by the static mount at "/".
+# Starlette's StaticFiles resolves and confines paths itself, so there is no
+# traversal surface here (unlike a hand-rolled {path:path} catch-all).
+# ---------------------------------------------------------------------------
+
+if STATIC_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="web")
+else:
+
+    @app.get("/", include_in_schema=False)
+    def index_no_build() -> HTMLResponse:
+        return HTMLResponse(_NO_BUILD_HTML, status_code=503)
