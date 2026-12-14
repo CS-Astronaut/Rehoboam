@@ -32,30 +32,12 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
-_HERE = Path(__file__).resolve()
+# All Rehoboam python modules are colocated in this directory. Inserting it
+# here means the API works however it is launched (rehoboam_app, pytest, a
+# bare `python3 -c "import rehoboam_api"`), with no find-the-source probing.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-
-def _find_rehoboam_src() -> Path:
-    """REHOBOAM_SRC env wins; otherwise probes likely sibling locations."""
-    env = os.environ.get("REHOBOAM_SRC")
-    if env:
-        return Path(env)
-    candidates = [
-        _HERE.parents[1] / "rehoboam",  # ../rehoboam next to this repo
-        _HERE.parent / "rehoboam",  # vendored copy
-        Path.home() / ".local/share/rehoboam",  # installer layout
-    ]
-    for cand in candidates:
-        if (cand / "rehoboam_db.py").is_file():
-            return cand
-    raise FileNotFoundError(
-        "rehoboam_db.py not found — set REHOBOAM_SRC to the rehoboam checkout"
-    )
-
-
-sys.path.insert(0, str(_find_rehoboam_src()))
-
-import rehoboam_db  # noqa: E402  (resolves REHOBOAM_DB_PATH from ~/.config/rehoboam/config)
+import rehoboam_db  # resolves REHOBOAM_DB_PATH from $XDG_CONFIG_HOME/rehoboam/config
 
 SNAPSHOT_FILE = os.path.expanduser("~/.cache/rehoboam_widget.json")
 SNAPSHOT_MAX_AGE = 5  # seconds before the snapshot is considered stale

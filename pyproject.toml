@@ -1,0 +1,20 @@
+# Dependency manifest. Install with ./install.sh, not `pip install .` —
+# Rehoboam ships as a tree (python modules + built SPA + plasmoid + cli),
+# not as an importable package, so there is no build backend on purpose.
+[project]
+name = "rehoboam"
+version = "0.2.0"
+description = "Personal time and task management: TUI, web app, Plasma widget"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+window = ["pywebview>=5.0"]
+dev = ["pytest>=8.0", "httpx>=0.27"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

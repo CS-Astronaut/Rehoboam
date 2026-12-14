@@ -4,9 +4,10 @@
 # Sourced by rehoboam.sh, kanban.sh and timew.sh — never run directly.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REHOBOAM_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PYTHON_EXEC="python3"
-DB_CLI="$SCRIPT_DIR/rehoboam_db.py"
-export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
+DB_CLI="$REHOBOAM_ROOT/rehoboam/rehoboam_db.py"
+export PYTHONPATH="$REHOBOAM_ROOT/rehoboam${PYTHONPATH:+:$PYTHONPATH}"
 
 # ---------------------------------------------------------------------------
 # Config
