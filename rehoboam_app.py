@@ -11,6 +11,7 @@ the only writer of the SQLite DB besides the API's own request handlers.
     rehoboam-app --no-exporter    API only (tests)
 """
 import argparse
+import os
 import socket
 import sys
 import threading
@@ -24,7 +25,7 @@ sys.path.insert(0, str(ROOT / "rehoboam"))
 import rehoboam_api  # noqa: E402
 import rehoboam_exporter  # noqa: E402
 
-DEFAULT_PORT = 8321
+DEFAULT_PORT = int(os.environ.get("REHOBOAM_PORT", "8321"))
 
 
 def port_free(port: int, host: str = "127.0.0.1") -> bool:
