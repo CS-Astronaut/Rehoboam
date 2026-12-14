@@ -7,6 +7,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  countdownCompact,
   countdownNote,
   countdownRatio,
   type FloatingPoint,
@@ -20,7 +21,10 @@ interface Props {
   onDelete: (timerId: string) => void
 }
 
-const RADIUS = 18
+const VIEW_SIZE = 34
+const CENTER = VIEW_SIZE / 2
+const RADIUS = 14
+const STROKE_WIDTH = 2.6
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS
 const NOTE_GAP = 8
 const NOTE_MARGIN = 8
@@ -37,9 +41,16 @@ export function TimerRing({ timer, now, onEdit, onDelete }: Props) {
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const open = hovered || pinned
   const ratio = countdownRatio(timer.created_at, timer.target_at, now)
+  const compact = countdownCompact(timer.target_at, now)
   const note = countdownNote(timer.title, timer.target_at, now)
   const offset = CIRCUMFERENCE * (1 - ratio)
   const target = new Date(timer.target_at)
+  const formattedTarget = target.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 
   const cancelClose = useCallback(() => {
     if (closeTimer.current) {
@@ -59,6 +70,33 @@ export function TimerRing({ timer, now, onEdit, onDelete }: Props) {
     },
     [cancelClose],
   )
+
+  useEffect(() => {
+    if (!pinned) return
+    const onDown = (event: MouseEvent) => {
+      const targetNode = event.target as Node
+      if (
+        buttonRef.current?.contains(targetNode) ||
+        noteRef.current?.contains(targetNode)
+      ) {
+        return
+      }
+      setPinned(false)
+      setHovered(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPinned(false)
+        setHovered(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [pinned])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -114,37 +152,49 @@ export function TimerRing({ timer, now, onEdit, onDelete }: Props) {
       <button
         ref={buttonRef}
         type="button"
-        title={timer.title}
-        aria-label={`${timer.title} countdown`}
+        title={open ? undefined : timer.title}
+        aria-label={`${timer.title} (${compact})`}
         onClick={() => setPinned((value) => !value)}
-        className="relative flex h-12 w-12 items-center justify-center rounded-full transition-transform hover:scale-105 focus:outline-none"
+        className="relative flex h-[34px] w-[34px] items-center justify-center rounded-full transition-transform hover:scale-105 focus:outline-none"
       >
-        <svg width="48" height="48" viewBox="0 0 46 46" className="-rotate-90">
+        <svg
+          width={VIEW_SIZE}
+          height={VIEW_SIZE}
+          viewBox={`0 0 ${VIEW_SIZE} ${VIEW_SIZE}`}
+          className="-rotate-90"
+          aria-hidden="true"
+        >
           <circle
-            cx="23"
-            cy="23"
+            cx={CENTER}
+            cy={CENTER}
             r={RADIUS}
             fill="none"
-            stroke="#2f334d"
-            strokeWidth="4"
+            stroke={note.expired ? '#f7768e' : timer.color}
+            strokeOpacity={0.2}
+            strokeWidth={STROKE_WIDTH}
           />
-          <circle
-            cx="23"
-            cy="23"
-            r={RADIUS}
-            fill="none"
-            stroke={timer.color}
-            strokeWidth="4"
-            strokeLinecap="round"
-            strokeDasharray={CIRCUMFERENCE}
-            strokeDashoffset={offset}
-            className="transition-[stroke-dashoffset] duration-700"
-          />
+          {ratio > 0 && (
+            <circle
+              cx={CENTER}
+              cy={CENTER}
+              r={RADIUS}
+              fill="none"
+              stroke={timer.color}
+              strokeWidth={STROKE_WIDTH}
+              strokeLinecap="round"
+              strokeDasharray={CIRCUMFERENCE}
+              strokeDashoffset={offset}
+              className="transition-[stroke-dashoffset] duration-700"
+            />
+          )}
         </svg>
         <span
-          className="absolute h-1.5 w-1.5 rounded-full"
-          style={{ backgroundColor: timer.color }}
-        />
+          className={`pointer-events-none absolute font-mono text-[9.5px] leading-none font-semibold tracking-tight tabular-nums ${
+            note.expired ? 'text-red' : 'text-fg'
+          }`}
+        >
+          {compact}
+        </span>
       </button>
 
       {open &&
@@ -154,7 +204,7 @@ export function TimerRing({ timer, now, onEdit, onDelete }: Props) {
             style={{
               left: notePosition?.left ?? 0,
               top: notePosition?.top ?? 0,
-              width: 'min(15rem, calc(100vw - 1rem))',
+              width: 'min(16rem, calc(100vw - 1rem))',
               visibility: notePosition ? 'visible' : 'hidden',
             }}
             onMouseEnter={() => {
@@ -167,17 +217,16 @@ export function TimerRing({ timer, now, onEdit, onDelete }: Props) {
             }`}
           >
             <p
-              className={`font-semibold ${note.expired ? 'text-red' : 'text-fg'}`}
+              className={`truncate font-semibold ${note.expired ? 'text-red' : 'text-fg'}`}
             >
-              {note.primary}
+              {timer.title}
             </p>
-            <p className="mt-1 text-[10px] text-dim">
-              {target.toLocaleString(undefined, {
-                month: 'short',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
+            <p className="mt-1 text-[11px] text-dim">
+              <span className={note.expired ? 'text-red/90' : ''}>
+                {note.primary}
+              </span>
+              {' · '}
+              {formattedTarget}
             </p>
             <div className="mt-2 flex items-center gap-2 border-t border-line/70 pt-2">
               <button

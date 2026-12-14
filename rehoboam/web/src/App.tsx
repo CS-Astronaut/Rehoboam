@@ -30,8 +30,6 @@ export default function App() {
     dayCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [])
 
-  const connected = live.error === null
-
   // canonical group→swatch claims from the authoritative board listing
   useEffect(() => {
     if (board.data) syncGroupColors(board.data.groups.map((g) => g.name))
@@ -44,7 +42,9 @@ export default function App() {
         onTabChange={setTab}
         startupTab={startupTab}
         onStartupTabChange={setStartupTab}
-        connected={connected}
+        live={live.data}
+        liveError={live.error}
+        liveFetchedAt={live.fetchedAt}
       />
 
       {tab === 'habits' ? (

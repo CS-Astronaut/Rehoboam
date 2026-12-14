@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { DASHBOARD_TABS, type Tab } from '../hooks/useDashboardTab'
 import { usePolling } from '../hooks/usePolling'
-import type { FloatingPoint } from '../lib/calendar'
-import type { CalendarTimer } from '../types'
+import { withAlpha, type FloatingPoint } from '../lib/calendar'
+import { formatClock, groupColor } from '../lib/format'
+import type { CalendarTimer, LiveState } from '../types'
 import { TimerPopover } from './calendar/TimerPopover'
 import { TimerRing } from './calendar/TimerRing'
 
@@ -12,7 +13,9 @@ interface Props {
   onTabChange: (tab: Tab) => void
   startupTab: Tab
   onStartupTabChange: (tab: Tab) => void
-  connected: boolean
+  live: LiveState | null
+  liveError: string | null
+  liveFetchedAt: number | null
 }
 
 interface TimerEditorState {
@@ -29,7 +32,9 @@ export function TopBar({
   onTabChange,
   startupTab,
   onStartupTabChange,
-  connected,
+  live,
+  liveError,
+  liveFetchedAt,
 }: Props) {
   const meta = usePolling(api.calendarMeta, 20000)
   const refreshMeta = meta.refresh
@@ -38,12 +43,35 @@ export function TopBar({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
+  const [liveNow, setLiveNow] = useState(() => Date.now())
   const settingsRef = useRef<HTMLDivElement>(null)
+
+  const connected = liveError === null
+  const activeTask =
+    connected && live?.tracking
+      ? (live.tasks.find((item) => item.is_active) ?? null)
+      : null
+  const drift =
+    liveFetchedAt !== null
+      ? Math.max(0, Math.floor((liveNow - liveFetchedAt) / 1000))
+      : 0
+  const liveElapsed =
+    activeTask && live?.tracking ? live.elapsed_seconds + drift : 0
+  const pupilColor = activeTask ? groupColor(activeTask.group) : null
+  const pupilTitle = activeTask
+    ? `Tracking: ${activeTask.description} (${formatClock(liveElapsed)})`
+    : 'No active task'
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000)
     return () => clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    if (!activeTask) return
+    const timer = setInterval(() => setLiveNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [activeTask])
 
   useEffect(() => {
     const refresh = () => refreshMeta()
@@ -126,7 +154,7 @@ export function TopBar({
 
   return (
     <>
-      <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center gap-2 border-b border-line/60 bg-bg/90 px-3 backdrop-blur">
+      <header className="sticky top-0 z-40 flex h-14 shrink-0 flex-nowrap items-center gap-2 border-b border-line/60 bg-bg/90 px-3 backdrop-blur">
         <div className="hidden min-w-0 flex-1 items-center md:flex">
           <p
             className="min-w-0 truncate text-xs text-fg/80"
@@ -160,8 +188,12 @@ export function TopBar({
           </div>
         </nav>
 
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-          <div className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5">
+        <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2">
+          <div
+            role="group"
+            aria-label="Countdown timers"
+            className="no-scrollbar flex h-10 min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden rounded-full border border-line/80 bg-bg-deep/75 p-0.5"
+          >
             <button
               type="button"
               title="Add countdown timer"
@@ -173,7 +205,7 @@ export function TopBar({
                   anchor: { x: rect.right, y: rect.bottom },
                 })
               }}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-bg-deep/70 text-lg font-semibold text-dim transition-colors hover:border-blue/60 hover:text-blue"
+              className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-line/70 bg-panel/70 text-base leading-none font-semibold text-dim transition-colors hover:border-blue/60 hover:text-blue"
             >
               +
             </button>
@@ -190,13 +222,45 @@ export function TopBar({
             ))}
           </div>
 
-          <span
-            title={connected ? 'connected' : 'offline'}
-            aria-label={connected ? 'connected' : 'offline'}
-            className={`h-2 w-2 shrink-0 rounded-full ${
-              connected ? 'bg-cyan' : 'bg-red'
+          <button
+            type="button"
+            title={pupilTitle}
+            aria-label={pupilTitle}
+            aria-disabled={!activeTask}
+            tabIndex={activeTask ? 0 : -1}
+            onClick={() => {
+              if (activeTask) onTabChange('overview')
+            }}
+            style={
+              pupilColor
+                ? {
+                    borderColor: withAlpha(pupilColor, 0.45),
+                    backgroundColor: withAlpha(pupilColor, 0.12),
+                  }
+                : undefined
+            }
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-all ${
+              activeTask
+                ? 'cursor-pointer hover:scale-105'
+                : 'cursor-default border-line/70 bg-bg-deep/50'
             }`}
-          />
+          >
+            <span
+              style={
+                pupilColor
+                  ? {
+                      backgroundColor: pupilColor,
+                      boxShadow: `0 0 8px ${withAlpha(pupilColor, 0.75)}`,
+                    }
+                  : undefined
+              }
+              className={
+                activeTask
+                  ? 'h-2.5 w-2.5 rounded-full'
+                  : 'h-2 w-2 rounded-full border-[1.5px] border-dim/60 bg-transparent'
+              }
+            />
+          </button>
 
           <div ref={settingsRef} className="relative shrink-0">
             <button

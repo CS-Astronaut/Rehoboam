@@ -385,6 +385,20 @@ export interface CountdownNote {
   remainingMs: number
 }
 
+export function countdownCompact(targetAt: string, nowMs: number): string {
+  const target = new Date(targetAt).getTime()
+  if (!Number.isFinite(target)) return '0d'
+  const remaining = target - nowMs
+  if (remaining <= 0) return '0d'
+  if (remaining >= 86_400_000) {
+    return `${Math.ceil(remaining / 86_400_000)}d`
+  }
+  const totalMinutes = Math.ceil(remaining / 60_000)
+  if (totalMinutes >= 1440) return '1d'
+  if (totalMinutes >= 60) return `${Math.floor(totalMinutes / 60)}h`
+  return `${Math.max(1, totalMinutes)}m`
+}
+
 export function countdownNote(
   title: string,
   targetAt: string,
@@ -396,21 +410,42 @@ export function countdownNote(
   }
   const remaining = target - nowMs
   if (remaining <= 0) {
-    return { primary: "Time's up", expired: true, remainingMs: 0 }
+    return { primary: 'Overdue', expired: true, remainingMs: 0 }
   }
   if (remaining < 86_400_000) {
     const totalMinutes = Math.ceil(remaining / 60_000)
+    if (totalMinutes >= 1440) {
+      return {
+        primary: '1 day remaining',
+        expired: false,
+        remainingMs: remaining,
+      }
+    }
     const hours = Math.floor(totalMinutes / 60)
     const minutes = totalMinutes % 60
+    if (hours === 0) {
+      return {
+        primary: `${minutes} min remaining`,
+        expired: false,
+        remainingMs: remaining,
+      }
+    }
+    if (minutes === 0) {
+      return {
+        primary: `${hours} ${hours === 1 ? 'hr' : 'hrs'} remaining`,
+        expired: false,
+        remainingMs: remaining,
+      }
+    }
     return {
-      primary: `${hours} hrs ${minutes} min till ${title} remaining`,
+      primary: `${hours} ${hours === 1 ? 'hr' : 'hrs'} ${minutes} min remaining`,
       expired: false,
       remainingMs: remaining,
     }
   }
   const days = Math.ceil(remaining / 86_400_000)
   return {
-    primary: `${days} days till ${title} remaining`,
+    primary: `${days} ${days === 1 ? 'day' : 'days'} remaining`,
     expired: false,
     remainingMs: remaining,
   }
