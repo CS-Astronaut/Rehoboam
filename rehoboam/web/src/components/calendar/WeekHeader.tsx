@@ -1,4 +1,5 @@
 import {
+  CALENDAR_GRID_COLS,
   MONTH_SHORT,
   WEEKDAYS,
   dateFromKey,
@@ -20,8 +21,6 @@ export function WeekHeader({
   onNext,
   onToday,
 }: Props) {
-  const dates = weekDates(weekStart)
-  const todayKey = dateToKey(new Date())
   const rangeStart = dateFromKey(weekStart)
   const rangeEnd = dateFromKey(shiftDayKey(weekStart, 6))
   const jalaliStart = jalaliParts(rangeStart)
@@ -34,7 +33,7 @@ export function WeekHeader({
         : `${jalaliStart.month} ${jalaliStart.year}–${jalaliEnd.month} ${jalaliEnd.year}`
 
   return (
-    <div className="shrink-0 border-b border-line/60 bg-bg/95">
+    <div className="shrink-0 border-b border-line/70 bg-bg">
       <div className="flex items-center justify-between gap-2 px-3 py-2">
         <button
           type="button"
@@ -57,7 +56,7 @@ export function WeekHeader({
               year: 'numeric',
             })}
             {' · '}
-            <span className="text-cyan/80">{jalaliRange}</span>
+            <span className="text-cyan/85">{jalaliRange}</span>
           </span>
           <button
             type="button"
@@ -76,61 +75,70 @@ export function WeekHeader({
           →
         </button>
       </div>
+    </div>
+  )
+}
 
-      <div className="grid grid-cols-[3.5rem_repeat(7,minmax(0,1fr))] border-t border-line/60">
-        <div className="flex items-end justify-center pb-2 text-[9px] font-semibold tracking-widest text-dim">
-          24h
-        </div>
-        {dates.map((key, index) => {
-          const date = dateFromKey(key)
-          const jalali = jalaliParts(date)
-          const isToday = key === todayKey
-          return (
-            <div
-              key={key}
-              className={`flex flex-col items-center gap-1.5 border-x border-line/60 px-1 pt-2 pb-2 ${
-                isToday ? 'bg-blue/5' : ''
+export function WeekDaysHeader({ weekStart }: { weekStart: string }) {
+  const dates = weekDates(weekStart)
+  const todayKey = dateToKey(new Date())
+
+  return (
+    <div
+      className={`sticky top-0 z-20 grid ${CALENDAR_GRID_COLS} border-b border-line/70 bg-bg`}
+    >
+      <div className="flex items-end justify-center border-r border-line/70 pb-2 text-[9px] font-semibold tracking-widest text-dim">
+        24h
+      </div>
+      {dates.map((key, index) => {
+        const date = dateFromKey(key)
+        const jalali = jalaliParts(date)
+        const isToday = key === todayKey
+        return (
+          <div
+            key={key}
+            className={`flex flex-col items-center gap-1.5 border-x border-line/70 px-1 pt-2 pb-2 ${
+              isToday ? 'bg-blue/5' : ''
+            }`}
+          >
+            <span
+              className={`text-[10px] font-semibold tracking-widest ${
+                isToday ? 'text-blue' : 'text-dim'
               }`}
             >
+              {WEEKDAYS[index]}
+            </span>
+            <div className="flex items-center gap-1.5">
               <span
-                className={`text-[10px] font-semibold tracking-widest ${
-                  isToday ? 'text-blue' : 'text-dim'
+                className={`flex h-9 w-9 flex-col items-center justify-center rounded-full border text-[9px] leading-tight ${
+                  isToday
+                    ? 'border-blue bg-blue font-bold text-bg-deep'
+                    : 'border-line bg-bg-deep/60 text-fg/90'
                 }`}
+                title={`${date.getDate()} ${MONTH_SHORT[date.getMonth()]}`}
               >
-                {WEEKDAYS[index]}
+                <span className="tabular-nums">{date.getDate()}</span>
+                <span className="text-[8px] opacity-90">
+                  {MONTH_SHORT[date.getMonth()]}
+                </span>
               </span>
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`flex h-9 w-9 flex-col items-center justify-center rounded-full border text-[9px] leading-tight ${
-                    isToday
-                      ? 'border-blue bg-blue font-bold text-bg-deep'
-                      : 'border-line bg-bg-deep/60 text-fg/90'
-                  }`}
-                  title={`${date.getDate()} ${MONTH_SHORT[date.getMonth()]}`}
-                >
-                  <span className="tabular-nums">{date.getDate()}</span>
-                  <span className="text-[8px] opacity-80">
-                    {MONTH_SHORT[date.getMonth()]}
-                  </span>
+              <span
+                className={`flex h-9 w-9 flex-col items-center justify-center rounded-full border text-[9px] leading-tight ${
+                  isToday
+                    ? 'border-cyan bg-cyan font-bold text-bg-deep'
+                    : 'border-cyan/35 bg-cyan/5 text-cyan'
+                }`}
+                title={`${jalali.day} ${jalali.month}`}
+              >
+                <span className="tabular-nums">{jalali.day}</span>
+                <span className="truncate px-0.5 text-[7px] opacity-95">
+                  {jalali.month}
                 </span>
-                <span
-                  className={`flex h-9 w-9 flex-col items-center justify-center rounded-full border text-[9px] leading-tight ${
-                    isToday
-                      ? 'border-cyan bg-cyan font-bold text-bg-deep'
-                      : 'border-cyan/30 bg-cyan/5 text-cyan'
-                  }`}
-                  title={`${jalali.day} ${jalali.month}`}
-                >
-                  <span className="tabular-nums">{jalali.day}</span>
-                  <span className="truncate px-0.5 text-[7px] opacity-90">
-                    {jalali.month}
-                  </span>
-                </span>
-              </div>
+              </span>
             </div>
-          )
-        })}
-      </div>
+          </div>
+        )
+      })}
     </div>
   )
 }

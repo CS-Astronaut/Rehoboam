@@ -104,7 +104,7 @@ export function TimerPopover({ initial, anchor, onSave, onCancel }: Props) {
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="Project Defense"
-            className="w-full rounded-lg border border-line bg-bg-deep/80 px-3 py-2 text-sm text-fg placeholder:text-dim/70 focus:border-blue focus:outline-none"
+            className="w-full rounded-lg border border-line bg-bg-deep/80 px-3 py-2 text-sm text-fg placeholder:text-dim/80 focus:border-blue focus:outline-none"
           />
         </label>
 

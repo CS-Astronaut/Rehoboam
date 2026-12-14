@@ -104,8 +104,8 @@ export function MiniCalendar({ value, onPick, onClose }: Props) {
                 : c.key === todayKey
                   ? 'border border-cyan/60 text-cyan hover:bg-panel-hover'
                   : c.inMonth
-                    ? 'text-fg/90 hover:bg-panel-hover'
-                    : 'cursor-default text-transparent'
+                    ? 'border border-line/60 text-fg/90 hover:border-dim/60 hover:bg-panel-hover'
+                    : 'cursor-default border border-line/35 bg-bg-deep/35 text-transparent'
             }`}
           >
             {c.day || ''}

@@ -2,6 +2,8 @@ import { dateToKey, shiftDayKey } from './format'
 import type { CalendarBlock } from '../types'
 
 export const HOUR_HEIGHT = 64
+export const CALENDAR_GUTTER_PX = 56
+export const CALENDAR_GRID_COLS = 'grid-cols-[56px_repeat(7,minmax(0,1fr))]'
 export const SNAP_MINUTES = 15
 export const SNAP_PX = (HOUR_HEIGHT / 60) * SNAP_MINUTES
 export const DAY_MINUTES = 24 * 60

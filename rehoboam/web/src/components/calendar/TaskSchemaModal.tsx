@@ -116,7 +116,7 @@ export function TaskSchemaModal({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="scrollbar-stable min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <label className="mb-4 block">
             <span className="mb-1 block text-[10px] font-semibold tracking-widest text-dim uppercase">
               Schema name
@@ -132,7 +132,7 @@ export function TaskSchemaModal({
                 }
               }}
               placeholder="Standard Week"
-              className="w-full rounded-lg border border-line bg-bg-deep/80 px-3 py-2 text-sm text-fg placeholder:text-dim/70 focus:border-blue focus:outline-none"
+              className="w-full rounded-lg border border-line bg-bg-deep/80 px-3 py-2 text-sm text-fg placeholder:text-dim/80 focus:border-blue focus:outline-none"
             />
           </label>
 
@@ -190,7 +190,7 @@ export function TaskSchemaModal({
                   className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition-colors ${
                     checked
                       ? 'border-blue/30 bg-blue/5'
-                      : 'border-line/60 bg-bg-deep/40 opacity-70'
+                      : 'border-line/60 bg-bg-deep/40 opacity-85'
                   }`}
                 >
                   <input

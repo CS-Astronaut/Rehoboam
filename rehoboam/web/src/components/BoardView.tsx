@@ -534,14 +534,14 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
               className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs transition-all ${
                 isVisible(g.id)
                   ? 'border-line bg-panel-hover/60 text-fg'
-                  : 'border-line/50 bg-transparent text-dim opacity-60'
+                  : 'border-line/80 bg-bg-deep/35 text-dim hover:border-dim/60 hover:text-fg/90'
               }`}
             >
               <span
                 className="h-2 w-2 rounded-full"
                 style={{
                   backgroundColor: groupColor(g.name),
-                  opacity: isVisible(g.id) ? 1 : 0.35,
+                  opacity: isVisible(g.id) ? 1 : 0.6,
                 }}
               />
               {g.name}
@@ -626,7 +626,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
               />
             )}
             {tasks.length === 0 && addingTo !== group.id && (
-              <p className="rounded-md border border-dashed border-line/70 px-2 py-3 text-center text-[11px] text-dim">
+              <p className="rounded-md border border-dashed border-line/80 px-2 py-3 text-center text-[11px] text-dim">
                 drop cards here
               </p>
             )}
@@ -666,7 +666,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
           }
         >
           {postponedTasks.length === 0 && (
-            <p className="rounded-md border border-dashed border-line/70 px-2 py-3 text-center text-[11px] text-dim">
+            <p className="rounded-md border border-dashed border-line/80 px-2 py-3 text-center text-[11px] text-dim">
               idle tasks land here — drag out to rescue
             </p>
           )}
@@ -701,7 +701,7 @@ export function BoardView({ board, refreshBoard, activeTaskId }: Props) {
               <span className="text-sm font-semibold text-green">✓</span>
               <span className="ml-auto text-xs text-dim">{doneTasks.length}</span>
             </div>
-            <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+            <ul className="scrollbar-stable min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
               {doneTasks.map((t) => (
                 <li key={t.id} title={t.description} className="px-1 py-0.5">
                   <p className="line-clamp-1 text-xs text-dim line-through">
@@ -828,7 +828,7 @@ function Column({
       {muted ? (
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       ) : (
-        <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">{children}</ul>
+        <ul className="scrollbar-stable min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">{children}</ul>
       )}
     </div>
   )
@@ -898,7 +898,7 @@ function AddTaskInput({
         onBlur={onCancel}
         onClick={(e) => e.stopPropagation()}
         placeholder="new task — enter to add"
-        className="w-full rounded-md border border-blue/50 bg-panel px-2.5 py-1.5 text-xs text-fg placeholder:text-dim/70 focus:outline-none"
+        className="w-full rounded-md border border-blue/50 bg-panel px-2.5 py-1.5 text-xs text-fg placeholder:text-dim/80 focus:outline-none"
       />
     </li>
   )

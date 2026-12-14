@@ -186,7 +186,7 @@ export function DayTimeline({ selected, onSelect }: Props) {
           }`}
         >
           {label}
-          <span className="text-[10px] opacity-60">▾</span>
+          <span className="text-[10px] text-dim">▾</span>
         </button>
 
         <button
@@ -194,7 +194,7 @@ export function DayTimeline({ selected, onSelect }: Props) {
           aria-label="next day"
           disabled={isToday}
           onClick={() => onSelect(shiftDayKey(selected, 1))}
-          className="rounded-md border border-line px-2.5 py-1 text-sm text-dim transition-colors enabled:hover:border-blue/60 enabled:hover:text-blue disabled:cursor-not-allowed disabled:opacity-30"
+          className="rounded-md border border-line px-2.5 py-1 text-sm text-dim transition-colors enabled:hover:border-blue/60 enabled:hover:text-blue disabled:cursor-not-allowed disabled:opacity-40"
         >
           ▶
         </button>

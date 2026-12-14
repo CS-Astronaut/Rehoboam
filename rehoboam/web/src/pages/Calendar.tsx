@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { usePolling } from '../hooks/usePolling'
 import {
+  CALENDAR_GRID_COLS,
+  CALENDAR_GUTTER_PX,
   DAY_MINUTES,
   HOUR_HEIGHT,
   SNAP_MINUTES,
@@ -34,11 +36,14 @@ import {
   type TaskSaveValues,
 } from '../components/calendar/TaskPopover'
 import { TaskSchemaModal } from '../components/calendar/TaskSchemaModal'
-import { WeekHeader } from '../components/calendar/WeekHeader'
+import {
+  WeekDaysHeader,
+  WeekHeader,
+} from '../components/calendar/WeekHeader'
 
 const CALENDAR_MS = 20000
 const BOARD_MS = 20000
-const GUTTER_PX = 56
+const GUTTER_PX = CALENDAR_GUTTER_PX
 
 type EditorState =
   | { kind: 'create'; draft: TaskDraft; anchor: FloatingPoint }
@@ -628,18 +633,20 @@ export function Calendar() {
 
         <div
           ref={scrollRef}
-          className="min-h-0 flex-1 overflow-y-auto"
+          className="scrollbar-stable min-h-0 flex-1 overflow-y-auto"
         >
+          <WeekDaysHeader weekStart={weekStart} />
+
           <div
-            className="relative"
+            className="relative z-0"
             style={{ height: (DAY_MINUTES / 60) * HOUR_HEIGHT }}
           >
             <div
               ref={gridRef}
               onContextMenu={handleContextMenu}
-              className="absolute inset-0 grid grid-cols-[3.5rem_repeat(7,minmax(0,1fr))]"
+              className={`absolute inset-0 grid ${CALENDAR_GRID_COLS}`}
             >
-              <div className="relative border-r border-line/60">
+              <div className="relative border-r border-line/70">
                 {Array.from({ length: 24 }, (_, hour) => (
                   <span
                     key={hour}
@@ -662,7 +669,7 @@ export function Calendar() {
                     onPointerMove={moveCreate}
                     onPointerUp={finishCreate}
                     onPointerCancel={cancelCreate}
-                    className={`relative border-x border-b border-line/60 ${
+                    className={`relative border-x border-b border-line/70 ${
                       isToday ? 'bg-blue/[0.025]' : ''
                     }`}
                   >
@@ -671,8 +678,8 @@ export function Calendar() {
                         key={half}
                         className={`pointer-events-none absolute right-0 left-0 ${
                           half % 2 === 0
-                            ? 'border-t border-line/60'
-                            : 'border-t border-dashed border-line/25'
+                            ? 'border-t border-line/70'
+                            : 'border-t border-dashed border-line/45'
                         }`}
                         style={{ top: half * (HOUR_HEIGHT / 2) }}
                       />
@@ -745,7 +752,7 @@ export function Calendar() {
                                 {block.title}
                               </span>
                             </p>
-                            <p className="truncate font-mono text-[9px] tabular-nums text-fg/60">
+                            <p className="truncate font-mono text-[9px] tabular-nums text-fg/80">
                               {isSource
                                 ? formatRangeWithDuration(
                                     block.start_time,

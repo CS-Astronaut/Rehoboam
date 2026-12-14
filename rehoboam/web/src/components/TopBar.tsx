@@ -161,7 +161,7 @@ export function TopBar({
         </nav>
 
         <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-          <div className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none]">
+          <div className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5">
             <button
               type="button"
               title="Add countdown timer"

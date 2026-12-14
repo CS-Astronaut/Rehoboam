@@ -37,16 +37,8 @@ export default function App() {
     if (board.data) syncGroupColors(board.data.groups.map((g) => g.name))
   }, [board.data])
 
-  const isCalendar = tab === 'calendar'
-
   return (
-    <div
-      className={
-        isCalendar
-          ? 'flex h-dvh flex-col overflow-hidden bg-bg'
-          : 'min-h-dvh bg-bg'
-      }
-    >
+    <div className="flex h-dvh flex-col overflow-hidden bg-bg">
       <TopBar
         tab={tab}
         onTabChange={setTab}
@@ -56,38 +48,42 @@ export default function App() {
       />
 
       {tab === 'habits' ? (
-        <div className="mx-auto w-full max-w-7xl px-4 pt-4 pb-10">
-          <Habits />
+        <div className="scrollbar-stable min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-7xl px-4 pt-4 pb-10">
+            <Habits />
+          </div>
         </div>
       ) : tab === 'calendar' ? (
         <div className="min-h-0 flex-1">
           <Calendar />
         </div>
       ) : (
-        <main className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-4 px-4 pt-4 pb-10 lg:grid-cols-2">
-          <TrackingCard
-            live={live.data}
-            error={live.error}
-            fetchedAt={live.fetchedAt}
-          />
-          <TodayPanel live={live.data} />
-          <HistoryChart history={history.data?.history ?? null} />
-          <Heatmap
-            history={history.data?.history ?? null}
-            onDayClick={handleDayClick}
-          />
-          {/* day detail — sits above the board; heatmap days scroll it up */}
-          <div ref={dayCardRef} className="scroll-mt-24 lg:col-span-2">
-            <DayTimeline selected={dayKey} onSelect={setDayKey} />
-          </div>
-          <div className="lg:col-span-2">
-            <BoardView
-              board={board.data}
-              refreshBoard={board.refresh}
-              activeTaskId={live.data?.active_task_id ?? null}
+        <div className="scrollbar-stable min-h-0 flex-1 overflow-y-auto">
+          <main className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-4 px-4 pt-4 pb-10 lg:grid-cols-2">
+            <TrackingCard
+              live={live.data}
+              error={live.error}
+              fetchedAt={live.fetchedAt}
             />
-          </div>
-        </main>
+            <TodayPanel live={live.data} />
+            <HistoryChart history={history.data?.history ?? null} />
+            <Heatmap
+              history={history.data?.history ?? null}
+              onDayClick={handleDayClick}
+            />
+            {/* day detail — sits above the board; heatmap days scroll it up */}
+            <div ref={dayCardRef} className="scroll-mt-24 lg:col-span-2">
+              <DayTimeline selected={dayKey} onSelect={setDayKey} />
+            </div>
+            <div className="lg:col-span-2">
+              <BoardView
+                board={board.data}
+                refreshBoard={board.refresh}
+                activeTaskId={live.data?.active_task_id ?? null}
+              />
+            </div>
+          </main>
+        </div>
       )}
     </div>
   )

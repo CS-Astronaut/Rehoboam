@@ -159,7 +159,7 @@ export function TaskPopover({
               }
             }}
             placeholder="Add title"
-            className="w-full rounded-lg border border-line bg-bg-deep/80 px-3 py-2 text-sm font-semibold text-fg placeholder:text-dim/70 focus:border-blue focus:outline-none"
+            className="w-full rounded-lg border border-line bg-bg-deep/80 px-3 py-2 text-sm font-semibold text-fg placeholder:text-dim/80 focus:border-blue focus:outline-none"
           />
         </label>
 
@@ -172,7 +172,7 @@ export function TaskPopover({
             onChange={(event) => setNotes(event.target.value)}
             rows={2}
             placeholder="Description"
-            className="w-full resize-none rounded-lg border border-line bg-bg-deep/80 px-3 py-2 text-xs text-fg placeholder:text-dim/70 focus:border-blue focus:outline-none"
+            className="w-full resize-none rounded-lg border border-line bg-bg-deep/80 px-3 py-2 text-xs text-fg placeholder:text-dim/80 focus:border-blue focus:outline-none"
           />
         </label>
 
@@ -208,7 +208,7 @@ export function TaskPopover({
             <span className="ml-auto text-[10px] text-dim">▾</span>
           </button>
           {groupOpen && (
-            <div className="absolute top-full right-0 left-0 z-20 mt-1 max-h-40 overflow-y-auto rounded-lg border border-line bg-panel py-1 shadow-xl">
+            <div className="no-scrollbar absolute top-full right-0 left-0 z-20 mt-1 max-h-40 overflow-y-auto rounded-lg border border-line bg-panel py-1 shadow-xl">
               {options.map((group) => (
                 <button
                   key={`${group.id}-${group.name}`}

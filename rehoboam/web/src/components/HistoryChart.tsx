@@ -81,14 +81,14 @@ export function HistoryChart({ history }: Props) {
               <XAxis
                 dataKey="date"
                 tickFormatter={(v: string) => formatDate(v)}
-                tick={{ fill: '#565f89', fontSize: 11 }}
+                tick={{ fill: '#8690bd', fontSize: 11 }}
                 axisLine={{ stroke: '#2f334d' }}
                 tickLine={false}
                 minTickGap={24}
               />
               <YAxis
                 tickFormatter={(v: number) => formatDuration(v)}
-                tick={{ fill: '#565f89', fontSize: 11 }}
+                tick={{ fill: '#8690bd', fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
                 width={64}
@@ -114,7 +114,7 @@ export function HistoryChart({ history }: Props) {
                 }}
                 labelStyle={{ color: '#c0caf5' }}
                 itemStyle={{ color: '#7aa2f7' }}
-                cursor={{ stroke: '#565f89', strokeDasharray: '3 3' }}
+                cursor={{ stroke: '#8690bd', strokeDasharray: '3 3' }}
               />
               <Area
                 type="monotone"

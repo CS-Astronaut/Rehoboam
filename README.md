@@ -236,6 +236,24 @@ npm --prefix rehoboam/web run dev      # HMR (expects the API on 8321)
 qmllint plasma/hal-octopus/contents/ui/*.qml
 ```
 
+### The dev loop
+
+```bash
+./dev.sh              # rebuild the web UI, restart the server, relaunch the app
+./dev.sh --no-build   # backend-only change: skip the vite build
+./dev.sh --stop       # stop dev mode, hand the port back to systemd
+```
+
+`dev.sh` runs the repo code directly instead of the installed copy: it pauses
+`rehoboam.service`, frees port 8321, rebuilds `rehoboam/static`, copies the QML
+to the installed plasmoid, starts the server from the working tree and
+relaunches the app window. Then it health-checks the API and the served SPA.
+
+It never restarts plasmashell. The plasmoid's files are updated on disk, so QML
+edits appear when you toggle the widget in the panel; everything else — all the
+data the widget displays — updates with no reload at all, because the widget is
+just an HTTP client of whichever server owns 8321.
+
 Point the app at a scratch database to experiment safely:
 
 ```bash

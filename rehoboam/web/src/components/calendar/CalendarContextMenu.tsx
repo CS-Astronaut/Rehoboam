@@ -75,7 +75,7 @@ export function CalendarContextMenu({
 
         {schemasOpen && (
           <div
-            className={`absolute top-0 z-10 w-56 rounded-lg border border-line bg-panel py-1 shadow-2xl ${
+            className={`no-scrollbar absolute top-0 z-10 max-h-60 w-56 overflow-y-auto rounded-lg border border-line bg-panel py-1 shadow-2xl ${
               openLeft ? 'right-full mr-1' : 'left-full ml-1'
             }`}
           >

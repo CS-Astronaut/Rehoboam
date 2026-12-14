@@ -10,7 +10,7 @@ const WEEKS = 18
 const WEEK_START = 6
 
 // Tokyo Night heat ramp; level 0 doubles as the GitHub-style "empty" tile
-const LEVELS = ['#16161e', '#283457', '#3b4261', '#4159a8', '#7aa2f7']
+const LEVELS = ['#20253a', '#283457', '#3b4261', '#4159a8', '#7aa2f7']
 const EMPTY = LEVELS[0]
 
 /** Grid rows (Saturday-start columns) that get a left-margin day label. */
@@ -158,6 +158,7 @@ export function Heatmap({ history, onDayClick }: Props) {
               week.map((day, di) => {
                 const area = `${di + 1} / ${wi + 2}`
                 if (day && onDayClick) {
+                  const level = levelFor(day.total_seconds, max)
                   return (
                     <button
                       key={`${wi}-${di}`}
@@ -165,21 +166,24 @@ export function Heatmap({ history, onDayClick }: Props) {
                       title={cellTitle(day)}
                       aria-label={`${cellTitle(day)} — open day detail`}
                       onClick={() => onDayClick(day.date)}
-                      className="aspect-square cursor-pointer rounded-sm transition hover:z-10 hover:scale-125 hover:ring-1 hover:ring-fg"
-                      style={{ gridArea: area, backgroundColor: LEVELS[levelFor(day.total_seconds, max)] }}
+                      className={`aspect-square cursor-pointer rounded-sm transition hover:z-10 hover:scale-125 hover:ring-1 hover:ring-fg ${
+                        level === 0 ? 'border border-[#383f5e]/75' : ''
+                      }`}
+                      style={{ gridArea: area, backgroundColor: LEVELS[level] }}
                     />
                   )
                 }
+                const level = day ? levelFor(day.total_seconds, max) : 0
                 return (
                   <div
                     key={`${wi}-${di}`}
                     title={day ? cellTitle(day) : undefined}
-                    className="aspect-square rounded-sm"
+                    className={`aspect-square rounded-sm ${
+                      level === 0 ? 'border border-[#383f5e]/75' : ''
+                    }`}
                     style={{
                       gridArea: area,
-                      backgroundColor: day
-                        ? LEVELS[levelFor(day.total_seconds, max)]
-                        : EMPTY,
+                      backgroundColor: day ? LEVELS[level] : EMPTY,
                     }}
                   />
                 )
@@ -191,8 +195,14 @@ export function Heatmap({ history, onDayClick }: Props) {
         {/* GitHub-style legend, bottom-right */}
         <div className="mt-1.5 flex items-center justify-end gap-1 text-[10px] text-dim">
           <span>less</span>
-          {LEVELS.map((c) => (
-            <span key={c} className="h-3 w-3 rounded-sm" style={{ backgroundColor: c }} />
+          {LEVELS.map((c, index) => (
+            <span
+              key={c}
+              className={`h-3 w-3 rounded-sm ${
+                index === 0 ? 'border border-[#383f5e]/75' : ''
+              }`}
+              style={{ backgroundColor: c }}
+            />
           ))}
           <span>more</span>
         </div>

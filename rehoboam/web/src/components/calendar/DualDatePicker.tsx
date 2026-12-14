@@ -75,7 +75,7 @@ export function DualDatePicker({
         }`}
       >
         <span className="truncate font-medium">{formatDualDate(selected)}</span>
-        <span className="shrink-0 text-[10px] opacity-60">▾</span>
+        <span className="shrink-0 text-[10px] text-dim">▾</span>
       </button>
 
       {open && (
@@ -137,8 +137,8 @@ export function DualDatePicker({
                       : isToday
                         ? 'border border-cyan/60 text-cyan hover:bg-panel-hover'
                         : cell.inMonth
-                          ? 'text-fg/90 hover:bg-panel-hover'
-                          : 'text-dim/45 hover:bg-panel-hover/60'
+                          ? 'border border-line/50 text-fg/90 hover:border-dim/60 hover:bg-panel-hover'
+                          : 'border border-line/35 bg-bg-deep/35 text-dim/85 hover:bg-panel-hover/60'
                   }`}
                 >
                   <span className="leading-none tabular-nums">
@@ -279,7 +279,7 @@ export function TimeRangePicker({ start, end, onChange }: TimeRangePickerProps) 
               event.currentTarget.blur()
             }
           }}
-          className="w-full rounded-lg border border-line bg-bg-deep/80 px-2 py-1.5 font-mono text-xs text-fg placeholder:text-dim/60 focus:border-blue focus:outline-none"
+          className="w-full rounded-lg border border-line bg-bg-deep/80 px-2 py-1.5 font-mono text-xs text-fg placeholder:text-dim/75 focus:border-blue focus:outline-none"
         />
       </label>
       <label className="block">
@@ -314,7 +314,7 @@ export function TimeRangePicker({ start, end, onChange }: TimeRangePickerProps) 
               event.currentTarget.blur()
             }
           }}
-          className="w-full rounded-lg border border-line bg-bg-deep/80 px-2 py-1.5 font-mono text-xs text-fg placeholder:text-dim/60 focus:border-blue focus:outline-none"
+          className="w-full rounded-lg border border-line bg-bg-deep/80 px-2 py-1.5 font-mono text-xs text-fg placeholder:text-dim/75 focus:border-blue focus:outline-none"
         />
       </label>
     </div>

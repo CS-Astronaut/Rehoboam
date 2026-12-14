@@ -96,7 +96,7 @@ function SevenDayBar({ habit, completions }: { habit: Habit; completions: Comple
             className="w-[5px] rounded-[1px] transition-all"
             style={{
               height: `${isInactive ? 3 : Math.max(4, (lvl / 4) * 16)}px`,
-              backgroundColor: isInactive ? 'rgba(255, 255, 255, 0.18)' : cssColor,
+              backgroundColor: isInactive ? 'rgba(134, 144, 189, 0.30)' : cssColor,
               opacity: isInactive ? 1 : parseFloat(INTENSITY_ALPHA[lvl]),
             }}
           />
@@ -219,7 +219,7 @@ function Heatmap({
           type="button"
           onClick={() => onOffsetChange((o) => o + 1)}
           disabled={isCurrentMonth}
-          className="rounded px-2.5 py-1 text-xs text-dim hover:text-fg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+          className="rounded px-2.5 py-1 text-xs text-dim hover:text-fg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
           ›
         </button>
@@ -252,14 +252,22 @@ function Heatmap({
                     key={date}
                     title={`${date}${val !== undefined ? `: ${val}` : ''}`}
                     className="h-[10px] w-[10px] rounded-[2px]"
-                    style={{
-                      backgroundColor: isFuture
-                        ? 'var(--color-line)'
+                    style={
+                      isFuture
+                        ? {
+                            backgroundColor: 'rgba(47, 51, 77, 0.42)',
+                            border: '1px solid rgba(134, 144, 189, 0.16)',
+                          }
                         : lvl === 0
-                        ? 'var(--color-panel-hover)'
-                        : cssColor,
-                      opacity: isFuture ? 0.3 : lvl === 0 ? 1 : parseFloat(INTENSITY_ALPHA[lvl]),
-                    }}
+                          ? {
+                              backgroundColor: '#252a40',
+                              border: '1px solid rgba(134, 144, 189, 0.26)',
+                            }
+                          : {
+                              backgroundColor: cssColor,
+                              opacity: parseFloat(INTENSITY_ALPHA[lvl]),
+                            }
+                    }
                   />
                 )
               })}

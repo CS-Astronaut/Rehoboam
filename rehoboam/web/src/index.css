@@ -7,7 +7,7 @@
   --color-panel-hover: #24283b;
   --color-line: #2f334d;
   --color-fg: #c0caf5;
-  --color-dim: #565f89;
+  --color-dim: #8690bd;
   --color-blue: #7aa2f7;
   --color-cyan: #7dcfff;
   --color-green: #9ece6a;
@@ -38,34 +38,48 @@ body {
   outline-offset: 1px;
 }
 
-::-webkit-scrollbar-corner {
-  background: var(--color-bg-deep);
-}
-
-/* horizontal board strip — slim track layered over the card background */
-.board-strip {
-  scrollbar-width: thin;
-}
-.board-strip::-webkit-scrollbar {
-  height: 8px;
-}
-.board-strip::-webkit-scrollbar-track {
-  background: transparent;
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(110, 120, 165, 0.34) transparent;
+  }
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 6px;
+  height: 6px;
 }
+
 ::-webkit-scrollbar-track {
-  background: var(--color-bg-deep);
+  background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: var(--color-line);
-  border-radius: 5px;
+  background: rgba(110, 120, 165, 0.34);
+  border-radius: 9999px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-dim);
+  background: rgba(134, 144, 189, 0.52);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.scrollbar-stable {
+  scrollbar-gutter: stable;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* Moonlit garden — Samurai Japan aesthetic */
@@ -577,7 +591,7 @@ body {
   width: 4px;
   height: 4px;
   border-radius: 999px;
-  background: var(--color-line);
+  background: rgba(134, 144, 189, 0.35);
 }
 
 .garden-pips span.is-full {
