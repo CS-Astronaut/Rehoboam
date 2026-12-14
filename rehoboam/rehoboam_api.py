@@ -43,14 +43,11 @@ import rehoboam_db  # resolves REHOBOAM_DB_PATH from $XDG_CONFIG_HOME/rehoboam/c
 import rehoboam_exporter  # no cycle: exporter imports rehoboam_db only
 
 SNAPSHOT_MAX_AGE = 5  # seconds before the live payload is considered stale
-# postpone timestamps sidecar: task_id -> UTC "YYYY-MM-DD HH:MM:SS" (same
-# naive-UTC format as tasks.updated_at). tasks.updated_at is bumped by
-# postpone_task but also by later description edits, so this sidecar is what
-# lets the board order the postponed stack by actual postpone time.
+# Legacy import paths only. Both stores now live in the SQLite DB (calendar
+# document row, task_postpone_ts table): they used to sit in the cache
+# directory, where a cache clean silently deleted real data. Read once, then
+# renamed to *.imported.
 POSTPONE_TS_FILE = os.path.join(rehoboam_db.CACHE_DIR, "rehoboam_postponed.json")
-# calendar-independent sidecar (no SQLite schema changes). Lives beside the
-# postpone sidecar; task blocks, schemas, countdown timers, and the quote are
-# kept here so the Calendar page never touches the board database directly.
 CALENDAR_SIDECAR_FILE = os.environ.get(
     "REHOBOAM_CALENDAR_FILE",
     os.path.join(rehoboam_db.CACHE_DIR, "calendar_sidecar.json"),
@@ -167,26 +164,27 @@ def _read_snapshot() -> Optional[dict]:
 
 
 def _load_postpone_times() -> dict[int, str]:
-    try:
-        with open(POSTPONE_TS_FILE, encoding="utf-8") as f:
-            raw = json.load(f)
-        return (
-            {int(k): str(v) for k, v in raw.items()}
-            if isinstance(raw, dict)
-            else {}
-        )
-    except Exception:
-        return {}
+    """Postpone-order timestamps, stored in the DB (never in the cache dir)."""
+    times = rehoboam_db.get_postpone_times()
+    if not times and os.path.exists(POSTPONE_TS_FILE):
+        # one-time import of the pre-v3 JSON sidecar
+        try:
+            with open(POSTPONE_TS_FILE, encoding="utf-8") as f:
+                raw = json.load(f)
+            times = {int(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+        except Exception:
+            times = {}
+        if times:
+            rehoboam_db.put_postpone_times(times)
+            os.replace(POSTPONE_TS_FILE, POSTPONE_TS_FILE + ".imported")
+    return times
 
 
 def _save_postpone_times(times: dict[int, str]) -> None:
     try:
-        tmp = POSTPONE_TS_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({str(k): v for k, v in sorted(times.items())}, f)
-        os.replace(tmp, POSTPONE_TS_FILE)
+        rehoboam_db.put_postpone_times(times)
     except Exception:
-        pass  # best-effort sidecar; ordering falls back to updated_at
+        pass  # ordering falls back to updated_at
 
 
 def _remember_postponed(task_ids: list[int]) -> None:
@@ -959,11 +957,27 @@ def _calendar_default() -> dict[str, Any]:
 
 
 def _load_calendar() -> dict[str, Any]:
-    try:
-        with open(CALENDAR_SIDECAR_FILE, encoding="utf-8") as f:
-            raw = json.load(f)
-    except Exception:
-        return _calendar_default()
+    stored = rehoboam_db.get_calendar_document()
+    raw: Any = None
+    if stored is not None:
+        try:
+            raw = json.loads(stored)
+        except Exception:
+            raw = None
+    elif os.path.exists(CALENDAR_SIDECAR_FILE):
+        # one-time import of the pre-v3 JSON sidecar, which lived in the cache
+        # directory and was destroyed by a cache clean.
+        try:
+            with open(CALENDAR_SIDECAR_FILE, encoding="utf-8") as f:
+                raw = json.load(f)
+        except Exception:
+            raw = None
+        if isinstance(raw, dict):
+            rehoboam_db.put_calendar_document(json.dumps(raw, ensure_ascii=False))
+            try:
+                os.replace(CALENDAR_SIDECAR_FILE, CALENDAR_SIDECAR_FILE + ".imported")
+            except OSError:
+                pass
     if not isinstance(raw, dict):
         return _calendar_default()
     data = _calendar_default()
@@ -988,12 +1002,8 @@ def _load_calendar() -> dict[str, Any]:
 
 
 def _save_calendar(data: dict[str, Any]) -> None:
-    directory = os.path.dirname(CALENDAR_SIDECAR_FILE) or "."
-    os.makedirs(directory, exist_ok=True)
-    tmp = CALENDAR_SIDECAR_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, CALENDAR_SIDECAR_FILE)
+    """Persist the calendar document in the SQLite DB, not the cache dir."""
+    rehoboam_db.put_calendar_document(json.dumps(data, ensure_ascii=False))
 
 
 def _quote_is_stale(data: dict[str, Any]) -> bool:

@@ -214,8 +214,67 @@ def init_db():
         finally:
             conn.close()
 
+    if user_version <= 2:
+        # v3 — data that used to live in ~/.cache sidecar files, which a cache
+        # clean silently deleted. Both stores are now in the DB.
+        conn = get_db_connection()
+        try:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS calendar_document (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    payload TEXT NOT NULL,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS task_postpone_ts (
+                    task_id INTEGER PRIMARY KEY,
+                    postponed_at TIMESTAMP NOT NULL
+                );
+            """)
+            conn.execute("PRAGMA user_version = 3")
+            conn.commit()
+            user_version = 3
+        finally:
+            conn.close()
+
     ensure_default_groups()
     _INITIALIZED = True
+
+
+def get_calendar_document() -> Optional[str]:
+    """The calendar document (blocks, schemas, timers, quote) as stored JSON."""
+    with get_db_connection() as conn:
+        row = conn.execute("SELECT payload FROM calendar_document WHERE id = 1").fetchone()
+    return row["payload"] if row else None
+
+
+def put_calendar_document(payload: str) -> None:
+    with get_db_connection() as conn:
+        conn.execute(
+            "INSERT INTO calendar_document (id, payload, updated_at) VALUES (1, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, "
+            "updated_at = excluded.updated_at",
+            (payload, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        conn.commit()
+
+
+def get_postpone_times() -> Dict[int, str]:
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            "SELECT task_id, postponed_at FROM task_postpone_ts"
+        ).fetchall()
+    return {int(r["task_id"]): str(r["postponed_at"]) for r in rows}
+
+
+def put_postpone_times(times: Dict[int, str]) -> None:
+    """Replace the whole postpone-order map (it is small and rewritten whole)."""
+    with get_db_connection() as conn:
+        conn.execute("DELETE FROM task_postpone_ts")
+        conn.executemany(
+            "INSERT INTO task_postpone_ts (task_id, postponed_at) VALUES (?, ?)",
+            [(int(k), str(v)) for k, v in times.items()],
+        )
+        conn.commit()
 
 
 def ensure_default_groups():
