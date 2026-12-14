@@ -1,7 +1,7 @@
 import { useMemo, useState, useCallback } from 'react'
 import { usePolling } from '../hooks/usePolling'
 import { api } from '../api'
-import { dayLabel, dateToKey, formatDuration, formatTime, groupColor, shiftDayKey } from '../lib/format'
+import { dayLabel, dateToKey, formatDuration, formatShortDuration, formatTime, groupColor, shiftDayKey } from '../lib/format'
 import { Skeleton } from './Skeleton'
 import type { DayDetail, DayTrackedTask } from '../types'
 import { Card } from './TrackingCard'
@@ -283,7 +283,7 @@ export function DayTimeline({ selected, onSelect }: Props) {
                         {t.group_name}
                       </span>
                       <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-cyan">
-                        {formatDuration(t.seconds)}
+                        {formatShortDuration(t.seconds)}
                       </span>
                       {/* action buttons — visible on group-hover */}
                       <IconBtn
@@ -305,7 +305,7 @@ export function DayTimeline({ selected, onSelect }: Props) {
                       <div
                         className="h-full rounded-full"
                         style={{
-                          width: `${Math.max(4, (t.seconds / Math.max(maxSeconds, 1)) * 100)}%`,
+                          width: `${t.seconds > 0 ? Math.max(1, (t.seconds / Math.max(maxSeconds, 1)) * 100) : 0}%`,
                           backgroundColor: groupColor(t.group_name),
                         }}
                       />
@@ -324,7 +324,7 @@ export function DayTimeline({ selected, onSelect }: Props) {
                     <div className="flex items-baseline gap-2">
                       <span className="text-sm italic">(unmatched intervals)</span>
                       <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-yellow/70">
-                        {formatDuration(detail.unmatched_seconds)}
+                        {formatShortDuration(detail.unmatched_seconds)}
                       </span>
                       <IconBtn
                         title="Edit unmatched duration"

@@ -67,7 +67,7 @@ export default function App() {
               refreshLive={live.refresh}
               refreshBoard={board.refresh}
             />
-            <TodayPanel live={live.data} />
+            <TodayPanel live={live.data} fetchedAt={live.fetchedAt} />
             <div className="lg:col-span-2">
               <BoardView
                 board={board.data}

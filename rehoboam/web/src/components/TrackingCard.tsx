@@ -36,8 +36,8 @@ export function TrackingCard({
 
   if (error && !live) {
     return (
-      <Card className="!p-4">
-        <div className="flex h-full min-h-[140px] items-center justify-center text-dim">
+      <Card className="!px-4 !py-3.5">
+        <div className="flex h-full min-h-[120px] items-center justify-center text-dim">
           API unreachable — {error}
         </div>
       </Card>
@@ -45,18 +45,14 @@ export function TrackingCard({
   }
   if (!live) {
     return (
-      <Card className="!p-4">
-        <div className="flex h-full flex-col justify-between gap-3">
+      <Card className="!px-4 !py-3.5">
+        <div className="flex h-full flex-col justify-between gap-2.5">
           <div className="space-y-2">
             <Skeleton className="h-3 w-28 rounded" />
             <Skeleton className="h-5 w-3/4 rounded" />
           </div>
           <div className="flex items-end justify-between gap-4">
             <Skeleton className="h-9 w-32 rounded" />
-            <div className="space-y-1 text-right">
-              <Skeleton className="h-3 w-20 rounded" />
-              <Skeleton className="h-5 w-24 rounded" />
-            </div>
           </div>
         </div>
       </Card>
@@ -100,8 +96,8 @@ export function TrackingCard({
   }
 
   return (
-    <Card className="!p-4">
-      <div className="flex h-full flex-col justify-between gap-3">
+    <Card className="!px-4 !py-3.5">
+      <div className="flex h-full flex-col justify-between gap-2.5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
@@ -151,40 +147,30 @@ export function TrackingCard({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {live.tracking && (
-              <div className="flex items-center gap-1.5">
+          {live.tracking && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void handleStop()}
+                title="Stop active Timewarrior session"
+                className="rounded-md border border-red/45 bg-red/10 px-2.5 py-1 text-xs font-medium text-red transition-colors hover:bg-red/20 disabled:opacity-50"
+              >
+                {busy === 'stop' ? 'Stopping…' : 'Stop'}
+              </button>
+              {active && (
                 <button
                   type="button"
                   disabled={busy !== null}
-                  onClick={() => void handleStop()}
-                  title="Stop active Timewarrior session"
-                  className="rounded-md border border-red/45 bg-red/10 px-2.5 py-1 text-xs font-medium text-red transition-colors hover:bg-red/20 disabled:opacity-50"
+                  onClick={() => void handleFinish()}
+                  title="Stop tracking and mark this task done"
+                  className="rounded-md border border-green/45 bg-green/10 px-2.5 py-1 text-xs font-medium text-green transition-colors hover:bg-green/20 disabled:opacity-50"
                 >
-                  {busy === 'stop' ? 'Stopping…' : 'Stop'}
+                  {busy === 'finish' ? 'Finishing…' : 'Finish Task'}
                 </button>
-                {active && (
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={() => void handleFinish()}
-                    title="Stop tracking and mark this task done"
-                    className="rounded-md border border-green/45 bg-green/10 px-2.5 py-1 text-xs font-medium text-green transition-colors hover:bg-green/20 disabled:opacity-50"
-                  >
-                    {busy === 'finish' ? 'Finishing…' : 'Finish Task'}
-                  </button>
-                )}
-              </div>
-            )}
-            <div className="pl-2 text-right">
-              <p className="text-[10px] font-semibold tracking-widest text-dim uppercase">
-                Today total
-              </p>
-              <p className="font-mono text-lg leading-tight tabular-nums text-cyan">
-                {formatClock(Math.max(0, live.today_total_seconds + (live.tracking ? drift : 0)))}
-              </p>
+              )}
             </div>
-          </div>
+          )}
         </div>
 
         {actionError && (

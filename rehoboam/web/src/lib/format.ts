@@ -63,6 +63,25 @@ export function formatDuration(totalSeconds: number): string {
   return `${h}h ${m}m`
 }
 
+/** Include minutes and seconds under 10m so narrow bars match their labels cleanly. */
+export function formatShortDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds))
+  if (s === 0) return '0m'
+  if (s < 600) {
+    const m = Math.floor(s / 60)
+    const sec = s % 60
+    return `${m}m ${sec}s`
+  }
+  return formatDuration(s)
+}
+
+export function formatHoursMinutes(totalSeconds: number): string {
+  const totalMinutes = Math.floor(Math.max(0, totalSeconds) / 60)
+  const h = Math.floor(totalMinutes / 60)
+  const m = totalMinutes % 60
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+}
+
 export function formatClock(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds))
   const h = Math.floor(s / 3600)

@@ -1,19 +1,52 @@
 import { useMemo, useState } from 'react'
 import {
-  Area,
-  AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
-import { formatDate, formatDuration } from '../lib/format'
+import { formatDate, formatDuration, formatShortDuration } from '../lib/format'
 import { Skeleton } from './Skeleton'
 import type { HistoryPoint } from '../types'
 import { Card } from './TrackingCard'
 
 const RANGES = [7, 14, 30] as const
+
+const NICE_Y_STEPS = [
+  60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200,
+] as const
+
+/** Snap Y-axis ceiling and ticks to clean intervals (e.g. 30m, 1h, 2h, 4h, 6h). */
+function computeYAxisScale(maxSeconds: number): { domainMax: number; ticks: number[] } {
+  if (maxSeconds <= 0) {
+    return { domainMax: 3600, ticks: [0, 1800, 3600] }
+  }
+  if (maxSeconds <= 60) {
+    return { domainMax: 60, ticks: [0, 30, 60] }
+  }
+  const maxIntervals = 4
+  const step =
+    NICE_Y_STEPS.find((s) => Math.ceil(maxSeconds / s) <= maxIntervals) ??
+    Math.ceil(maxSeconds / (3600 * maxIntervals)) * 3600
+  const count = Math.max(2, Math.ceil(maxSeconds / step))
+  const ticks: number[] = []
+  for (let i = 0; i <= count; i++) {
+    ticks.push(i * step)
+  }
+  return { domainMax: count * step, ticks }
+}
+
+function formatAxisTick(seconds: number): string {
+  if (seconds <= 0) return '0m'
+  if (seconds < 60) return `${seconds}s`
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  return m === 0 ? `${h}h` : `${h}h ${m}m`
+}
 
 interface Props {
   history: HistoryPoint[] | null
@@ -31,6 +64,10 @@ export function HistoryChart({ history }: Props) {
     () => data.filter((d) => d.total_seconds > 0).length,
     [data],
   )
+  const yScale = useMemo(() => {
+    const maxSeconds = Math.max(0, ...data.map((d) => d.total_seconds))
+    return computeYAxisScale(maxSeconds)
+  }, [data])
 
   return (
     <Card>
@@ -70,13 +107,11 @@ export function HistoryChart({ history }: Props) {
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
-              <defs>
-                <linearGradient id="timeGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#7aa2f7" stopOpacity={0.5} />
-                  <stop offset="100%" stopColor="#7aa2f7" stopOpacity={0.04} />
-                </linearGradient>
-              </defs>
+            <BarChart
+              data={data}
+              margin={{ top: 8, right: 6, bottom: 0, left: -22 }}
+              barCategoryGap="22%"
+            >
               <CartesianGrid stroke="#2f334d" strokeDasharray="3 6" vertical={false} />
               <XAxis
                 dataKey="date"
@@ -87,15 +122,17 @@ export function HistoryChart({ history }: Props) {
                 minTickGap={24}
               />
               <YAxis
-                tickFormatter={(v: number) => formatDuration(v)}
+                domain={[0, yScale.domainMax]}
+                ticks={yScale.ticks}
+                tickFormatter={formatAxisTick}
                 tick={{ fill: '#8690bd', fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
-                width={64}
+                width={72}
               />
               <Tooltip
                 formatter={(value: unknown) => [
-                  formatDuration(Number(value ?? 0)),
+                  formatShortDuration(Number(value ?? 0)),
                   'tracked',
                 ]}
                 labelFormatter={(label) =>
@@ -114,17 +151,17 @@ export function HistoryChart({ history }: Props) {
                 }}
                 labelStyle={{ color: '#c0caf5' }}
                 itemStyle={{ color: '#7aa2f7' }}
-                cursor={{ stroke: '#8690bd', strokeDasharray: '3 3' }}
+                cursor={{ fill: 'rgba(122, 162, 247, 0.09)' }}
               />
-              <Area
-                type="monotone"
+              <Bar
                 dataKey="total_seconds"
-                stroke="#7aa2f7"
-                strokeWidth={2}
-                fill="url(#timeGradient)"
+                fill="#7aa2f7"
+                activeBar={{ fill: '#7dcfff' }}
+                radius={[4, 4, 0, 0]}
+                maxBarSize={28}
                 isAnimationActive={false}
               />
-            </AreaChart>
+            </BarChart>
           </ResponsiveContainer>
         )}
       </div>
