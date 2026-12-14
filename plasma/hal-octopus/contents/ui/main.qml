@@ -36,9 +36,29 @@ PlasmoidItem {
             : Kirigami.Theme.highlightColor;
     }
 
-    readonly property string helper: Qt.resolvedUrl("../../rehoboam_config.py").toString().replace(/^file:\/\/(localhost)?/, "")
-    property string stateFile: plasmoid.configuration.stateFile
-    property string stateCmd: "cat " + JSON.stringify(plasmoid.configuration.stateFile)
+    // The plasmoid is a client of the Rehoboam service, which owns timew, the
+    // DB and all state. No python helper, no snapshot file: one HTTP API.
+    readonly property string apiBase: {
+        var u = plasmoid.configuration.apiUrl;
+        return u && u !== "" ? u.replace(/\/+$/, "") : "http://127.0.0.1:8321";
+    }
+    readonly property string stateCmd: root.cmdGet("/api/widget/state")
+
+    function shQuote(s) {
+        return "'" + String(s).replace(/'/g, "'\\''") + "'";
+    }
+
+    function cmdGet(path, query) {
+        return "curl -fsS --max-time 3 " + shQuote(root.apiBase + path + (query ? "?" + query : ""));
+    }
+
+    function cmdPost(path, query) {
+        return "curl -fsS --max-time 5 -X POST " + shQuote(root.apiBase + path + (query ? "?" + query : ""));
+    }
+
+    function cmdDelete(path) {
+        return "curl -fsS --max-time 5 -X DELETE " + shQuote(root.apiBase + path);
+    }
 
     function encArg(s) {
         return encodeURIComponent(s).replace(/[!'()*~]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
@@ -47,16 +67,20 @@ PlasmoidItem {
     Connections {
         target: plasmoid.configuration
         function onPostponeHoursChanged() {
-            root.runMutation("set POSTPONE_HOURS " + plasmoid.configuration.postponeHours, null);
+            root.runMutation(root.cmdPost("/api/widget/config",
+                "key=POSTPONE_HOURS&value=" + plasmoid.configuration.postponeHours), null);
         }
         function onLifeStepChanged() {
-            root.runMutation("set LIFELINE_MINUTES " + plasmoid.configuration.lifeStep, null);
+            root.runMutation(root.cmdPost("/api/widget/config",
+                "key=LIFELINE_MINUTES&value=" + plasmoid.configuration.lifeStep), null);
         }
         function onHiddenGroupsChanged() {
-            root.runMutation("set HIDDEN_GROUPS " + encArg(plasmoid.configuration.hiddenGroups), null);
+            root.runMutation(root.cmdPost("/api/widget/config",
+                "key=HIDDEN_GROUPS&value=" + encArg(plasmoid.configuration.hiddenGroups)), null);
         }
         function onMaxtrackingChanged() {
-            root.runMutation("timew-config maxtracking " + plasmoid.configuration.maxtracking, null);
+            root.runMutation(root.cmdPost("/api/widget/timew/config",
+                "key=maxtracking&value=" + plasmoid.configuration.maxtracking), null);
         }
     }
     property var taskModel: ListModel {}
@@ -135,7 +159,7 @@ PlasmoidItem {
         onNewData: function(source, data) {
             actionSource.disconnectSource(source);
             const out = (data.stdout ? data.stdout : "").trim();
-            if (source.indexOf(" list") !== -1) {
+            if (source.indexOf("/api/widget/list") !== -1) {
                 try {
                     const board = JSON.parse(out);
                     root.boardGroups = board.groups ? board.groups : [];
@@ -152,7 +176,7 @@ PlasmoidItem {
                 }
                 return;
             }
-            if (source.indexOf("cat ") === 0) {
+            if (source.indexOf("/api/widget/state") !== -1) {
                 try {
                     applyState(JSON.parse(out));
                 } catch (e) {
@@ -280,7 +304,7 @@ PlasmoidItem {
                 }
             }
         }
-        runAction("python3 " + root.helper + " " + cmd);
+        runAction(cmd);
     }
 
     function openAddTask() {
@@ -290,7 +314,7 @@ PlasmoidItem {
         addTaskPopup.visible = true;
         addTaskPopup.opacity = 1;
         newTaskTitle.text = "";
-        runAction("python3 " + root.helper + " list");
+        runAction(root.cmdGet("/api/widget/list"));
         newTaskTitle.forceActiveFocus();
     }
 
@@ -301,7 +325,7 @@ PlasmoidItem {
         addTaskPopup.visible = true;
         addTaskPopup.opacity = 1;
         newTaskTitle.text = contextMenu.target.description;
-        runAction("python3 " + root.helper + " list");
+        runAction(root.cmdGet("/api/widget/list"));
         newTaskTitle.forceActiveFocus();
     }
 
@@ -325,12 +349,12 @@ PlasmoidItem {
                 root.prevRows = root.captureModel();
                 root.actionActive += (groupChanged ? 1 : 0) + (titleChanged ? 1 : 0);
                 if (groupChanged) {
-                    runAction("python3 " + root.helper + " task-move " +
-                              task.id + " " + encArg(group));
+                    runAction(root.cmdPost("/api/widget/tasks/" + task.id + "/group",
+                                           "group=" + encArg(group)));
                 }
                 if (titleChanged) {
-                    runAction("python3 " + root.helper + " task-rename " +
-                              task.id + " " + encArg(title));
+                    runAction(root.cmdPost("/api/widget/tasks/" + task.id + "/title",
+                                           "title=" + encArg(title)));
                 }
                 for (let i = 0; i < taskModel.count; i++) {
                     if (taskModel.get(i).id === task.id) {
@@ -358,8 +382,8 @@ PlasmoidItem {
             };
             taskModel.append(root.makeTaskRow(t, taskModel.count, taskModel.count + 1));
             root.pendingAddId = taskModel.get(taskModel.count - 1).id;
-            runAction("python3 " + root.helper + " add-task " +
-                      encArg(group) + " " + encArg(title));
+            runAction(root.cmdPost("/api/widget/tasks",
+                                   "group=" + encArg(group) + "&title=" + encArg(title)));
         }
         root.closeAddTask();
     }
@@ -406,21 +430,21 @@ PlasmoidItem {
             root.optimisticActive = -1;
             pupilAnim.stop();
             root.activeIndex = -1;
-            runAction("timew stop");
+            runAction(root.cmdPost("/api/widget/timew/stop"));
         } else if (p.action === "switch") {
             root.pendingTrackAction = "switch";
             root.optimisticActive = p.index;
             root.activeIndex = p.index;
             aimPupil(taskModel.get(p.index).angle);
-            runAction("python3 " + root.helper + " timew-switch " +
-                      encArg(p.group) + " " + encArg(p.description));
+            runAction(root.cmdPost("/api/widget/timew/switch",
+                                   "group=" + encArg(p.group) + "&task=" + encArg(p.description)));
         } else {
             root.pendingTrackAction = "start";
             root.optimisticActive = p.index;
             root.activeIndex = p.index;
             aimPupil(taskModel.get(p.index).angle);
-            runAction("python3 " + root.helper + " timew-start " +
-                      encArg(p.group) + " " + encArg(p.description));
+            runAction(root.cmdPost("/api/widget/timew/start",
+                                   "group=" + encArg(p.group) + "&task=" + encArg(p.description)));
         }
     }
 
@@ -1578,21 +1602,29 @@ PlasmoidItem {
         }
         QtControls.MenuItem {
             text: i18n("Mark done")
-            onTriggered: root.runMutation("task-done " + contextMenu.target.id, contextMenu.target.id)
+            onTriggered: root.runMutation(
+                root.cmdPost("/api/widget/tasks/" + contextMenu.target.id + "/done"),
+                contextMenu.target.id)
         }
         QtControls.MenuItem {
             text: contextMenu.target && contextMenu.target.isPostponed ? i18n("Unpostpone") : i18n("Postpone")
             onTriggered: {
                 if (contextMenu.target && contextMenu.target.isPostponed) {
-                    root.runMutation("task-unpostpone " + contextMenu.target.id, null);
+                    root.runMutation(
+                        root.cmdPost("/api/widget/tasks/" + contextMenu.target.id + "/unpostpone"),
+                        null);
                 } else {
-                    root.runMutation("task-postpone " + contextMenu.target.id, contextMenu.target.id);
+                    root.runMutation(
+                        root.cmdPost("/api/widget/tasks/" + contextMenu.target.id + "/postpone"),
+                        contextMenu.target.id);
                 }
             }
         }
         QtControls.MenuItem {
             text: i18n("Delete")
-            onTriggered: root.runMutation("task-delete " + contextMenu.target.id, contextMenu.target.id)
+            onTriggered: root.runMutation(
+                root.cmdDelete("/api/widget/tasks/" + contextMenu.target.id),
+                contextMenu.target.id)
         }
     }
 

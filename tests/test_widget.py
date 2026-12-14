@@ -23,7 +23,6 @@ def client(tmp_path, monkeypatch):
     # No live exporter state and no stale snapshot file from the real daemon:
     # /api/widget/state then builds its payload from the throwaway DB.
     monkeypatch.setattr(rehoboam_exporter, "LAST_SNAPSHOT", None)
-    monkeypatch.setattr(rehoboam_api, "SNAPSHOT_FILE", str(tmp_path / "none.json"))
     monkeypatch.setattr(rehoboam_exporter, "read_timew_export", lambda: [])
     return TestClient(rehoboam_api.app)
 

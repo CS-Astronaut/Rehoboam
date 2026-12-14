@@ -42,8 +42,7 @@ import rehoboam_config
 import rehoboam_db  # resolves REHOBOAM_DB_PATH from $XDG_CONFIG_HOME/rehoboam/config
 import rehoboam_exporter  # no cycle: exporter imports rehoboam_db only
 
-SNAPSHOT_FILE = os.path.expanduser("~/.cache/rehoboam_widget.json")
-SNAPSHOT_MAX_AGE = 5  # seconds before the snapshot is considered stale
+SNAPSHOT_MAX_AGE = 5  # seconds before the live payload is considered stale
 # postpone timestamps sidecar: task_id -> UTC "YYYY-MM-DD HH:MM:SS" (same
 # naive-UTC format as tasks.updated_at). tasks.updated_at is bumped by
 # postpone_task but also by later description edits, so this sidecar is what
@@ -150,29 +149,17 @@ def _active_start_time() -> Optional[str]:
 
 
 def _read_snapshot() -> Optional[dict]:
-    """Live widget payload, or None when it is missing or stale.
+    """Live widget payload, or None when the exporter thread is absent or stale.
 
-    Primary source is the exporter thread's in-process state, which is fresh by
-    construction. The JSON file is read only when no exporter thread is running
-    (`rehoboam-app --no-exporter`, or a standalone exporter process).
+    The state lives in this process (rehoboam_exporter.LAST_SNAPSHOT) because
+    the exporter runs as a thread here. There is no file to fall back to.
     """
     snap = rehoboam_exporter.LAST_SNAPSHOT
-    if snap is not None:
-        if time.monotonic() - rehoboam_exporter.LAST_SNAPSHOT_AT > SNAPSHOT_MAX_AGE * 2:
-            return None  # exporter thread died or wedged; do not serve stale state
-        return snap
-    try:
-        age = time.time() - os.path.getmtime(SNAPSHOT_FILE)
-        if age > SNAPSHOT_MAX_AGE:
-            return None
-        with open(SNAPSHOT_FILE, encoding="utf-8") as f:
-            snap = json.load(f)
-        ts = datetime.strptime(snap.get("timestamp", ""), "%Y-%m-%dT%H:%M:%S")
-        if abs((datetime.now() - ts).total_seconds()) > SNAPSHOT_MAX_AGE * 2:
-            return None
-        return snap
-    except Exception:
+    if snap is None:
         return None
+    if time.monotonic() - rehoboam_exporter.LAST_SNAPSHOT_AT > SNAPSHOT_MAX_AGE * 2:
+        return None  # exporter thread died or wedged; do not serve stale state
+    return snap
 
 
 def _load_postpone_times() -> dict[int, str]:

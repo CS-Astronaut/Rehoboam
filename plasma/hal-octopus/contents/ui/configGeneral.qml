@@ -8,7 +8,7 @@ import org.kde.plasma.plasma5support as Plasma5Support
 KCM.SimpleKCM {
     id: generalPage
 
-    property alias cfg_stateFile: stateFile.text
+    property alias cfg_apiUrl: apiUrl.text
     property alias cfg_pollInterval: pollInterval.value
     property alias cfg_hoverDelay: hoverDelay.value
     property alias cfg_accentColor: accentField.text
@@ -17,8 +17,10 @@ KCM.SimpleKCM {
     property string cfg_hiddenGroups: ""
     property alias cfg_maxtracking: maxtracking.value
 
-    readonly property string helperPath: Qt.resolvedUrl("../../rehoboam_config.py")
-        .toString().replace(/^file:\/\/(localhost)?/, "")
+    readonly property string apiBase: {
+        var u = generalPage.cfg_apiUrl;
+        return u && u !== "" ? u.replace(/\/+$/, "") : "http://127.0.0.1:8321";
+    }
     property var groupEntries: []
 
     function parseHidden(str) {
@@ -72,7 +74,8 @@ KCM.SimpleKCM {
     }
 
     Component.onCompleted: {
-        groupSource.connectSource("python3 " + generalPage.helperPath + " list");
+        groupSource.connectSource("curl -fsS --max-time 3 '"
+                                  + generalPage.apiBase + "/api/widget/list'");
     }
 
     onCfg_hiddenGroupsChanged: generalPage.syncCheckboxes()
@@ -190,9 +193,9 @@ KCM.SimpleKCM {
         }
 
         QtControls.TextField {
-            id: stateFile
-            Kirigami.FormData.label: i18n("State file:")
-            placeholderText: i18n("Path to the widget state JSON file")
+            id: apiUrl
+            Kirigami.FormData.label: i18n("Service URL:")
+            placeholderText: i18n("http://127.0.0.1:8321")
             QtLayouts.Layout.fillWidth: true
         }
 

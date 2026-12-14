@@ -83,10 +83,10 @@ check_deps() {
 }
 
 find_old_paths() {
-    # The only machine-specific path baked into the repo is the widget's
-    # stateFile default in main.xml; the QML resolves rehoboam_config.py
-    # relatively, so it needs no patching.
-    OLD_CACHE="$(grep -oP '\K/[^<"]*/\.cache/rehoboam_widget\.json' "$SCRIPT_DIR/hal-octopus/contents/config/main.xml" 2>/dev/null | head -1 | xargs -r dirname || true)"
+    # Nothing machine-specific is baked into the tracked files any more: the
+    # widget talks to http://127.0.0.1:8321 (overridable in its settings).
+    # Kept for upgrading installs that still carry a stateFile default.
+    OLD_CACHE="$(grep -rhoP '\K/[^<"]*/\.cache(?=/rehoboam_widget\.json)' "$SCRIPT_DIR"/*/contents/config/main.xml 2>/dev/null | head -1 || true)"
     OLD_CACHE="${OLD_CACHE:-}"
     if [ -n "$OLD_CACHE" ] && [ "$OLD_CACHE" != "$CACHE_DIR" ]; then
         echo "  [INFO] patching references to $OLD_CACHE -> $CACHE_DIR"
@@ -129,7 +129,6 @@ patch_widget() {
     rm -rf "$PLASMOID_DIR"
     mkdir -p "$(dirname "$PLASMOID_DIR")"
     cp -a "$PREFIX/hal-octopus" "$PLASMOID_DIR"
-    ln -sf "$PREFIX/rehoboam_config.py" "$PLASMOID_DIR/rehoboam_config.py"
     
     # Install the widget icon to the user's icon theme so Plasma can find it
     if [ -f "$PREFIX/hal-octopus/icon.png" ]; then
@@ -224,18 +223,16 @@ EOF
     fi
 }
 
-verify_statefile() {
+verify_service() {
     if [ "$DO_AUTOSTART" -eq 0 ]; then
-        echo "  [INFO] exporter autostart disabled — launch it manually to feed the widget"
+        echo "  [INFO] service autostart disabled — start it with: rehoboam-app --serve"
         return 0
     fi
     sleep 2
-    local state="$CACHE_DIR/rehoboam_widget.json" mtime=0
-    [ -f "$state" ] && mtime="$(stat -c %Y "$state" 2>/dev/null || echo 0)"
-    if [ "${mtime:-0}" -gt "${EXPORTER_START_TS:-0}" ]; then
-        echo "  [OK] fresh widget state written: $state"
+    if curl -fsS --max-time 3 "http://127.0.0.1:${PORT:-8321}/api/board" >/dev/null 2>&1; then
+        echo "  [OK] service answering on http://127.0.0.1:${PORT:-8321}"
     else
-        echo "  [WARN] no fresh snapshot yet — check: journalctl --user -u rehoboam-exporter"
+        echo "  [WARN] service not answering yet — check: journalctl --user -u rehoboam"
     fi
 }
 
@@ -294,8 +291,8 @@ uninstall() {
         rm -rf "$installed"
     fi
     if [ "$PURGE" -eq 1 ]; then
-        rm -rf "$CONFIG_DIR" "$CACHE_DIR/rehoboam_widget.json" \
-               "$CACHE_DIR/rehoboam_widget.lock" "$CACHE_DIR/rehoboam_widget.json.tmp"
+        rm -rf "$CONFIG_DIR" \
+               "$CACHE_DIR/rehoboam_widget.lock"
         echo "Data purged (config, DB, caches)."
     else
         echo "Kept $CONFIG_DIR and timew data. Use --purge to remove them too."
@@ -317,7 +314,7 @@ main() {
     init_db
     make_links
     setup_autostart
-    verify_statefile
+    verify_service
     restart_plasmashell
     echo
     echo "Done. Add the HAL-Octopus widget to a panel, or run 'rehoboam' for the TUI."

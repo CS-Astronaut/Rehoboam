@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """
-rehoboam_exporter.py — background state daemon for the HAL-Octopus Plasma widget.
+rehoboam_exporter.py — the live state loop.
 
-Queries rehoboam_db (SQLite) and TimeWarrior once per second and writes a
-structured JSON snapshot to ~/.cache/rehoboam_widget.json for the QML widget
-to poll. The write is atomic (tmp file + rename) so a polling reader never
-sees a truncated document.
+Queries rehoboam_db (SQLite) and TimeWarrior once per second and publishes a
+structured payload as in-process state (`LAST_SNAPSHOT`). The API serves that
+payload at /api/widget/state and /api/live; there is no snapshot file.
+
+Normally started as a thread of rehoboam_app (`rehoboam-app --serve`). It can
+still run standalone with `python3 rehoboam_exporter.py` — the flock in
+LOCK_FILE is what guarantees only one exporter ever owns TimeWarrior.
 
 Active interval detection mirrors rehoboam_db.get_timew_current_description()
 (logic of _describe_interval) but reads the open interval from a single
@@ -39,13 +42,11 @@ sys.path.insert(0, SCRIPT_DIR)
 
 import rehoboam_db  # noqa: E402
 
-CACHE_FILE = os.path.expanduser("~/.cache/rehoboam_widget.json")
-TMP_FILE = CACHE_FILE + f".{os.getpid()}.tmp"
 LOCK_FILE = os.path.expanduser("~/.cache/rehoboam_widget.lock")
 
-# In-process live state. The API reads this instead of the JSON file when the
-# exporter runs as a thread of the API process, which is the normal case.
-# The file is only a fallback for `rehoboam-app --no-exporter` / standalone.
+# In-process live state. The API reads this instead of a snapshot file: the
+# exporter runs as a thread of the API process, so there is nothing to hand
+# off across a process boundary.
 LAST_SNAPSHOT = None
 LAST_SNAPSHOT_AT = 0.0  # time.monotonic() of the last successful build
 
@@ -143,15 +144,12 @@ def build_payload(tasks, active_task_id, today_durs, tracking, error=None, life=
     return payload
 
 
-def atomic_write(payload):
+def _store(payload):
+    """Publish a payload as the in-process live state."""
     global LAST_SNAPSHOT, LAST_SNAPSHOT_AT
     LAST_SNAPSHOT = payload
     LAST_SNAPSHOT_AT = time.monotonic()
-    with open(TMP_FILE, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(TMP_FILE, CACHE_FILE)
+    return payload
 
 
 def read_timew_export():
@@ -242,7 +240,7 @@ def build_snapshot(export_data=None):
         }
     payload = build_payload(tasks, active_task_id, today_durs, tracking, life=life,
                             postponed_count=postponed_count)
-    atomic_write(payload)
+    _store(payload)
     return payload
 
 
@@ -267,7 +265,7 @@ def run_loop(stop=None):
     import threading
 
     stop = stop or threading.Event()
-    os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
+    os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
     rehoboam_db.init_db()
 
     lock_fd = open(LOCK_FILE, "w")
@@ -313,15 +311,11 @@ def run_loop(stop=None):
                 build_snapshot(export_data)
             except Exception as exc:  # keep the widget alive on any failure
                 error = str(exc)
-                atomic_write(build_payload([], None, {}, False, error=error))
+                _store(build_payload([], None, {}, False, error=error))
             stop.wait(POLL_SECONDS)
     except KeyboardInterrupt:
         pass
     finally:
-        try:
-            os.unlink(CACHE_FILE)
-        except OSError:
-            pass
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
         lock_fd.close()
     return 0
