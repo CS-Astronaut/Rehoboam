@@ -64,23 +64,27 @@ export default function App() {
               live={live.data}
               error={live.error}
               fetchedAt={live.fetchedAt}
+              refreshLive={live.refresh}
+              refreshBoard={board.refresh}
             />
             <TodayPanel live={live.data} />
+            <div className="lg:col-span-2">
+              <BoardView
+                board={board.data}
+                refreshBoard={board.refresh}
+                refreshLive={live.refresh}
+                activeTaskId={live.data?.active_task_id ?? null}
+                liveTracking={live.data?.tracking ?? false}
+              />
+            </div>
             <HistoryChart history={history.data?.history ?? null} />
             <Heatmap
               history={history.data?.history ?? null}
               onDayClick={handleDayClick}
             />
-            {/* day detail — sits above the board; heatmap days scroll it up */}
+            {/* day detail — sits below the board; heatmap days scroll it up */}
             <div ref={dayCardRef} className="scroll-mt-24 lg:col-span-2">
               <DayTimeline selected={dayKey} onSelect={setDayKey} />
-            </div>
-            <div className="lg:col-span-2">
-              <BoardView
-                board={board.data}
-                refreshBoard={board.refresh}
-                activeTaskId={live.data?.active_task_id ?? null}
-              />
             </div>
           </main>
         </div>

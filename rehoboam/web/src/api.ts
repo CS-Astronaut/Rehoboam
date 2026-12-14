@@ -57,6 +57,24 @@ async function del<T>(path: string): Promise<T> {
 
 export const api = {
   live: () => get<LiveState>('/api/live'),
+  startTimew: (group: string, task: string) => {
+    const qs = new URLSearchParams({ group, task }).toString()
+    return request<{ ok: boolean }>(`/api/widget/timew/start?${qs}`, {
+      method: 'POST',
+    })
+  },
+  switchTimew: (group: string, task: string) => {
+    const qs = new URLSearchParams({ group, task }).toString()
+    return request<{ ok: boolean }>(`/api/widget/timew/switch?${qs}`, {
+      method: 'POST',
+    })
+  },
+  stopTimew: () =>
+    request<{ ok: boolean }>('/api/widget/timew/stop', { method: 'POST' }),
+  widgetTaskDone: (taskId: number) =>
+    request<{ ok: boolean }>(`/api/widget/tasks/${taskId}/done`, {
+      method: 'POST',
+    }),
   board: () => get<Board>('/api/board'),
   history: (days: number) => get<History>(`/api/history?days=${days}`),
   day: (date: string) => get<DayDetail>(`/api/day?date=${date}`),
