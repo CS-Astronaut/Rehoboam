@@ -40,6 +40,27 @@ first. Closing the window hides it; Quit lives in the tray menu. The installer
 adds a login autostart entry that runs `--tray`, so the icon is in your panel
 from login without a window stealing focus.
 
+## What runs at startup
+
+Exactly two things, and the installer owns both:
+
+    rehoboam.service            systemd --user, enabled
+                                runs rehoboam-app --serve: API + exporter + web UI
+    ~/.config/autostart/rehoboam-tray.desktop
+                                runs rehoboam-app --tray: tray icon only, no window
+
+The Plasma widget is a client, not a process — it polls the service at 1 Hz.
+
+The old design needed three units (`rehoboam-front` for the dev server,
+`rehoboam-exporter` for the daemon) plus a shell-scripted widget helper. The
+installer now disables and deletes both legacy units, because a leftover
+`rehoboam-front` comes back at login and fights this service for port 8321.
+
+Verify at any time:
+
+    systemctl --user list-unit-files --state=enabled | grep rehoboam
+    systemctl --user status rehoboam
+
 ## Your data
 
 Everything lives in SQLite, in your config directory:

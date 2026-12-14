@@ -292,6 +292,32 @@ WantedBy=default.target
 EOF
 }
 
+# The old design ran three things: a dev server for the frontend, a separate
+# exporter daemon, and the plasmoid. All three are now one process. Leaving the
+# old units enabled means the dev server comes back at login and fights this
+# service for port 8321, so evict them.
+remove_legacy_units() {
+    local unit_dir removed=0 name
+    unit_dir="$(dirname "$UNIT_PATH")"
+    for name in rehoboam-front.service rehoboam-exporter.service; do
+        if [ -f "$unit_dir/$name" ]; then
+            systemctl --user disable --now "$name" >/dev/null 2>&1 || true
+            rm -f "$unit_dir/$name" "$unit_dir/default.target.wants/$name"
+            removed=1
+        fi
+    done
+    # autostart entry written by the old installer when systemd was unavailable
+    local legacy_desk="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/rehoboam-exporter.desktop"
+    if [ -f "$legacy_desk" ]; then
+        rm -f "$legacy_desk"
+        removed=1
+    fi
+    if [ "$removed" -eq 1 ]; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        say "removed superseded units (rehoboam-front, rehoboam-exporter)"
+    fi
+}
+
 install_launcher() {
     echo "[6/6] Wiring the service, launcher and commands"
     mkdir -p "$BIN_DIR"
@@ -347,6 +373,7 @@ X-GNOME-Autostart-enabled=true
 EOF
     fi
 
+    remove_legacy_units
     write_unit
     if [ "$DO_AUTOSTART" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
         systemctl --user daemon-reload >/dev/null 2>&1 || true
@@ -487,6 +514,15 @@ main() {
     verify_service
     verify_data
     restart_plasmashell
+    echo
+    echo "What starts at login:"
+    if [ "$DO_AUTOSTART" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
+        echo "  rehoboam.service          $(systemctl --user is-enabled "$UNIT_NAME" 2>/dev/null) (API + exporter + web UI)"
+        echo "  rehoboam-tray.desktop     $([ -f "$AUTOSTART_PATH" ] && echo present || echo missing) (tray icon, no window)"
+    else
+        echo "  nothing — autostart was skipped"
+    fi
+    [ "$DO_PLASMOID" -eq 1 ] && echo "  plasmoid                  installed in your panel"
     echo
     echo "Done."
     echo "  Open the app:   rehoboam-app --window   (or the Rehoboam desktop entry)"
