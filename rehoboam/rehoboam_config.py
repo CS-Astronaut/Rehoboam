@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 """
-rehoboam_config.py — config write-through helper for the HAL-Octopus widget dialog.
+rehoboam_config.py — config and board verbs for Rehoboam.
 
-The Plasma widget config pages cannot safely pass arbitrary text (paths with
-spaces, annotations, …) as command-line arguments, so every value is URL-encoded
-by the QML side (encodeURIComponent) and decoded here (urllib.parse.unquote).
-
-Subcommands (all values URL-encoded where noted):
+The Plasma widget shells out to the HTTP widget API (rehoboam_api), which calls
+the functions below directly. The CLI dispatcher in main() is kept for debugging:
   get KEY                    print KEY from ~/.config/rehoboam/config
   set KEY VALUE              set KEY (VALUE URL-encoded), atomic rewrite
   cat PATH                   print contents of PATH (URL-encoded)
@@ -73,13 +70,6 @@ def save_config(data):
     os.replace(tmp, CONFIG_FILE)
 
 
-def expand(value):
-    value = unquote(value)
-    if value.startswith("~/"):
-        value = os.path.expanduser(value)
-    return value
-
-
 def get_timew_value(key):
     out = subprocess.run(["timew", "config"], capture_output=True, text=True).stdout
     for line in out.splitlines():
@@ -98,74 +88,131 @@ def list_board():
     return {"groups": groups, "tasks": tasks}
 
 
+# ---------------------------------------------------------------------------
+# verbs — shared by the HTTP widget API and the CLI dispatcher below.
+# Values arriving here are already decoded; only main() unquotes.
+# ---------------------------------------------------------------------------
+
+
+def expand_path(value):
+    if value.startswith("~/"):
+        value = os.path.expanduser(value)
+    return value
+
+
+def set_config(key, value):
+    data = load_config()
+    if value:
+        data[key] = expand_path(value)
+    else:
+        data.pop(key, None)
+    save_config(data)
+
+
+def set_timew_config(key, value):
+    subprocess.run(["timew", "config", key, expand_path(value)],
+                   input="yes\n", text=True, check=False)
+
+
+def timew_start(group, task):
+    subprocess.run(["timew", "start", expand_path(group)], check=False)
+    subprocess.run(["timew", "annotate", "@1", expand_path(task)], check=False)
+
+
+def timew_switch(group, task):
+    subprocess.run(["timew", "stop"], check=False)
+    timew_start(group, task)
+
+
+def timew_stop():
+    subprocess.run(["timew", "stop"], check=False)
+
+
+def add_task(group, title):
+    rehoboam_db.add_task(expand_path(group), expand_path(title))
+    rehoboam_exporter.publish_snapshot()
+
+
+def task_done(task_id):
+    rehoboam_db.mark_task_done(int(task_id))
+    rehoboam_exporter.publish_snapshot()
+
+
+def task_postpone(task_id):
+    rehoboam_db.postpone_task(int(task_id))
+    rehoboam_exporter.publish_snapshot()
+
+
+def task_unpostpone(task_id):
+    rehoboam_db.unpostpone_task(int(task_id))
+    rehoboam_exporter.publish_snapshot()
+
+
+def task_delete(task_id):
+    rehoboam_db.delete_task(int(task_id))
+    rehoboam_exporter.publish_snapshot()
+
+
+def task_move(task_id, group):
+    rehoboam_db.move_task(int(task_id), expand_path(group))
+    rehoboam_exporter.publish_snapshot()
+
+
+def task_rename(task_id, title):
+    rehoboam_db.edit_task_text(int(task_id), expand_path(title))
+    rehoboam_exporter.publish_snapshot()
+
+
 def main():
+    """CLI dispatcher, kept for debugging. The widget uses the HTTP API instead."""
     if len(sys.argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
     cmd = sys.argv[1]
     if cmd == "list":
         print(json.dumps(list_board()))
-    elif len(sys.argv) < 3:
+        return 0
+    if len(sys.argv) < 3:
         print(f"missing argument for {cmd}", file=sys.stderr)
         return 2
-    elif cmd == "get":
-        print(load_config().get(sys.argv[2], ""))
+    arg = sys.argv[2]
+    if cmd == "get":
+        print(load_config().get(arg, ""))
     elif cmd == "set":
-        key = sys.argv[2]
-        value = expand(sys.argv[3]) if len(sys.argv) > 3 else ""
-        data = load_config()
-        if value:
-            data[key] = value
-        else:
-            data.pop(key, None)
-        save_config(data)
+        set_config(arg, unquote(sys.argv[3]) if len(sys.argv) > 3 else "")
     elif cmd == "cat":
-        with open(expand(sys.argv[2]), encoding="utf-8") as f:
+        with open(expand_path(unquote(arg)), encoding="utf-8") as f:
             print(f.read())
     elif cmd == "get-timew":
-        print(get_timew_value(sys.argv[2]))
+        print(get_timew_value(arg))
     elif cmd == "timew-config":
-        key, value = sys.argv[2], expand(sys.argv[3])
-        subprocess.run(["timew", "config", key, value], input="yes\n", text=True, check=False)
+        set_timew_config(arg, unquote(sys.argv[3]))
     elif cmd == "timew-start":
-        group, task = expand(sys.argv[2]), expand(sys.argv[3])
-        subprocess.run(["timew", "start", group], check=False)
-        subprocess.run(["timew", "annotate", "@1", task], check=False)
+        timew_start(unquote(arg), unquote(sys.argv[3]))
         print("ok")
     elif cmd == "timew-switch":
-        group, task = expand(sys.argv[2]), expand(sys.argv[3])
-        subprocess.run(["timew", "stop"], check=False)
-        subprocess.run(["timew", "start", group], check=False)
-        subprocess.run(["timew", "annotate", "@1", task], check=False)
+        timew_switch(unquote(arg), unquote(sys.argv[3]))
         print("ok")
     elif cmd == "add-task":
-        group, title = expand(sys.argv[2]), expand(sys.argv[3])
-        print(rehoboam_db.add_task(group, title))
-        rehoboam_exporter.publish_snapshot()
+        add_task(unquote(arg), unquote(sys.argv[3]))
         print("ok")
     elif cmd == "task-done":
-        rehoboam_db.mark_task_done(int(sys.argv[2]))
-        rehoboam_exporter.publish_snapshot()
+        task_done(arg)
         print("ok")
     elif cmd == "task-postpone":
-        rehoboam_db.postpone_task(int(sys.argv[2]))
-        rehoboam_exporter.publish_snapshot()
+        task_postpone(arg)
         print("ok")
     elif cmd == "task-unpostpone":
-        rehoboam_db.unpostpone_task(int(sys.argv[2]))
-        rehoboam_exporter.publish_snapshot()
+        task_unpostpone(arg)
         print("ok")
     elif cmd == "task-delete":
-        rehoboam_db.delete_task(int(sys.argv[2]))
-        rehoboam_exporter.publish_snapshot()
+        task_delete(arg)
         print("ok")
     elif cmd == "task-move":
-        rehoboam_db.move_task(int(sys.argv[2]), expand(sys.argv[3]))
-        rehoboam_exporter.publish_snapshot()
+        task_move(arg, unquote(sys.argv[3]))
         print("ok")
     elif cmd == "task-rename":
-        rehoboam_db.edit_task_text(int(sys.argv[2]), expand(sys.argv[3]))
-        rehoboam_exporter.publish_snapshot()
+        task_rename(arg, unquote(sys.argv[3]))
         print("ok")
     else:
         print(f"unknown command: {cmd}", file=sys.stderr)

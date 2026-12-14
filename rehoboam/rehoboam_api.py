@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import APIRouter, FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -38,6 +38,7 @@ from pydantic import BaseModel
 # bare `python3 -c "import rehoboam_api"`), with no find-the-source probing.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import rehoboam_config
 import rehoboam_db  # resolves REHOBOAM_DB_PATH from $XDG_CONFIG_HOME/rehoboam/config
 import rehoboam_exporter  # no cycle: exporter imports rehoboam_db only
 
@@ -103,6 +104,7 @@ def _init_habits_db():
             pass  # column already exists
         conn.commit()
 
+rehoboam_db.init_db()  # fresh install: the API must not depend on the TUI having run
 _init_habits_db()
 
 def _habits_db() -> sqlite3.Connection:
@@ -1746,6 +1748,112 @@ def delete_calendar_timer(timer_id: str) -> dict:
             )
         _save_calendar(data)
     return {"ok": True, "deleted": timer_id}
+
+
+# ---------------------------------------------------------------------------
+# widget API — the only transport the Plasma plasmoid uses.
+#
+# Replaces `cat ~/.cache/rehoboam_widget.json` and the `python3
+# rehoboam_config.py <verb>` shell-outs, one per plasmoid action. Every handler
+# calls the same rehoboam_db / rehoboam_config helpers the TUI and the old
+# helper CLI used, so there is still exactly one writer.
+# ---------------------------------------------------------------------------
+
+widget = APIRouter(prefix="/api/widget", tags=["widget"])
+
+
+@widget.get("/state")
+def widget_state() -> dict:
+    """The payload the plasmoid eye renders. Same shape as the old snapshot."""
+    snap = _read_snapshot()
+    if snap is not None:
+        return snap
+    # No exporter thread (or it wedged): build one payload synchronously.
+    try:
+        return rehoboam_exporter.build_snapshot()
+    except Exception as exc:
+        return rehoboam_exporter.build_payload([], None, {}, False, error=str(exc))
+
+
+@widget.get("/list")
+def widget_list() -> dict:
+    return rehoboam_config.list_board()
+
+
+@widget.post("/config")
+def widget_config(key: str, value: str = "") -> dict:
+    rehoboam_config.set_config(key, value)
+    return {"ok": True}
+
+
+@widget.post("/timew/config")
+def widget_timew_config(key: str, value: str) -> dict:
+    rehoboam_config.set_timew_config(key, value)
+    return {"ok": True}
+
+
+@widget.post("/timew/start")
+def widget_timew_start(group: str, task: str) -> dict:
+    rehoboam_config.timew_start(group, task)
+    return {"ok": True}
+
+
+@widget.post("/timew/switch")
+def widget_timew_switch(group: str, task: str) -> dict:
+    rehoboam_config.timew_switch(group, task)
+    return {"ok": True}
+
+
+@widget.post("/timew/stop")
+def widget_timew_stop() -> dict:
+    rehoboam_config.timew_stop()
+    rehoboam_exporter.publish_snapshot()
+    return {"ok": True}
+
+
+@widget.post("/tasks")
+def widget_add_task(group: str, title: str) -> dict:
+    rehoboam_config.add_task(group, title)
+    return {"ok": True}
+
+
+@widget.post("/tasks/{task_id}/done")
+def widget_task_done(task_id: int) -> dict:
+    rehoboam_config.task_done(task_id)
+    return {"ok": True}
+
+
+@widget.post("/tasks/{task_id}/postpone")
+def widget_task_postpone(task_id: int) -> dict:
+    rehoboam_config.task_postpone(task_id)
+    return {"ok": True}
+
+
+@widget.post("/tasks/{task_id}/unpostpone")
+def widget_task_unpostpone(task_id: int) -> dict:
+    rehoboam_config.task_unpostpone(task_id)
+    return {"ok": True}
+
+
+@widget.post("/tasks/{task_id}/group")
+def widget_task_move(task_id: int, group: str) -> dict:
+    rehoboam_config.task_move(task_id, group)
+    return {"ok": True}
+
+
+@widget.post("/tasks/{task_id}/title")
+def widget_task_rename(task_id: int, title: str) -> dict:
+    rehoboam_config.task_rename(task_id, title)
+    return {"ok": True}
+
+
+@widget.delete("/tasks/{task_id}")
+def widget_task_delete(task_id: int) -> dict:
+    rehoboam_config.task_delete(task_id)
+    return {"ok": True}
+
+
+app.include_router(widget)
 
 
 # ---------------------------------------------------------------------------
