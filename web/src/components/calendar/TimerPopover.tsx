@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   TIMER_COLORS,
   combineDateAndTime,
-  floatingPlacement,
   localTimeKey,
   type FloatingPoint,
 } from '../../lib/calendar'
+import { useFloatingPosition } from '../../hooks/useFloatingPosition'
 import { dateToKey } from '../../lib/format'
 import type { CalendarTimer, CalendarTimerInput } from '../../types'
 import { DualDatePicker } from './DualDatePicker'
@@ -24,7 +24,7 @@ function defaultTarget(): Date {
 }
 
 export function TimerPopover({ initial, anchor, onSave, onCancel }: Props) {
-  const rootRef = useRef<HTMLDivElement>(null)
+  const { ref: rootRef, position } = useFloatingPosition(anchor, 12)
   const initialDate = initial ? new Date(initial.target_at) : defaultTarget()
   const [title, setTitle] = useState(initial?.title ?? '')
   const [dateKey, setDateKey] = useState(() => dateToKey(initialDate))
@@ -47,9 +47,7 @@ export function TimerPopover({ initial, anchor, onSave, onCancel }: Props) {
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [onCancel])
-
-  const placement = floatingPlacement(anchor, 360, 330)
+  }, [onCancel, rootRef])
 
   const submit = async () => {
     if (saving) return
@@ -70,8 +68,13 @@ export function TimerPopover({ initial, anchor, onSave, onCancel }: Props) {
   return (
     <div
       ref={rootRef}
-      style={{ left: placement.left, top: placement.top }}
-      className="fixed z-50 w-[360px] rounded-xl border border-line bg-panel p-4 shadow-2xl"
+      style={{
+        left: position.left,
+        top: position.top,
+        width: 'min(360px, calc(100vw - 1rem))',
+        maxHeight: 'calc(100dvh - 1rem)',
+      }}
+      className="fixed z-50 overflow-y-auto rounded-xl border border-line bg-panel p-4 shadow-2xl"
     >
       <form
         onSubmit={(event) => {

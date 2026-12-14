@@ -34,7 +34,7 @@ export function WeekHeader({
         : `${jalaliStart.month} ${jalaliStart.year}–${jalaliEnd.month} ${jalaliEnd.year}`
 
   return (
-    <div className="shrink-0 rounded-xl border border-line bg-panel/95">
+    <div className="shrink-0 border-b border-line/60 bg-bg/95">
       <div className="flex items-center justify-between gap-2 px-3 py-2">
         <button
           type="button"

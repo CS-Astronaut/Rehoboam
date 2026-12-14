@@ -6,6 +6,7 @@ import type {
   CalendarBlockInput,
   CalendarBlockUpdateInput,
   CalendarData,
+  CalendarMeta,
   CalendarSchema,
   CalendarSchemaSaveInput,
   CalendarTimer,
@@ -42,6 +43,14 @@ async function put<T>(path: string, body: unknown): Promise<T> {
   })
 }
 
+async function patch<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
 async function del<T>(path: string): Promise<T> {
   return request<T>(path, { method: 'DELETE' })
 }
@@ -51,6 +60,14 @@ export const api = {
   board: () => get<Board>('/api/board'),
   history: (days: number) => get<History>(`/api/history?days=${days}`),
   day: (date: string) => get<DayDetail>(`/api/day?date=${date}`),
+  deleteDayTracked: (date: string, taskId: number) =>
+    del<{ ok: boolean; deleted_rows: number }>(`/api/day/tracked/${taskId}?date=${date}`),
+  patchDayTracked: (date: string, taskId: number, seconds: number) =>
+    patch<{ ok: boolean }>(`/api/day/tracked/${taskId}?date=${date}`, { seconds }),
+  deleteDayUnmatched: (date: string) =>
+    del<{ ok: boolean; deleted_rows: number }>(`/api/day/unmatched?date=${date}`),
+  patchDayUnmatched: (date: string, seconds: number) =>
+    patch<{ ok: boolean }>(`/api/day/unmatched?date=${date}`, { seconds }),
   addTask: (groupName: string, description: string) =>
     post<{ ok: boolean; task_id: number }>('/api/tasks', {
       group_name: groupName,
@@ -70,6 +87,7 @@ export const api = {
   // Calendar
   calendar: (from: string, to: string) =>
     get<CalendarData>(`/api/calendar?from=${from}&to=${to}`),
+  calendarMeta: () => get<CalendarMeta>('/api/calendar/meta'),
   createCalendarBlock: (block: CalendarBlockInput) =>
     post<{ block: CalendarBlock }>('/api/calendar/blocks', block),
   addTaskToCalendar: (block: CalendarBlockFromTaskInput) =>
@@ -92,8 +110,6 @@ export const api = {
     put<{ timer: CalendarTimer }>(`/api/calendar/timers/${id}`, timer),
   deleteCalendarTimer: (id: string) =>
     del<{ ok: boolean }>(`/api/calendar/timers/${id}`),
-  setCalendarQuote: (text: string) =>
-    put<{ quote: string }>('/api/calendar/quote', { text }),
 
   // Habits
   habits: () => get<any[]>('/api/habits'),

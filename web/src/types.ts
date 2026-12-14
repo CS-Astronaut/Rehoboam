@@ -108,6 +108,8 @@ export interface CalendarBlock {
   group_name: string
   /** null = temporary calendar-only task */
   board_task_id: number | null
+  /** transient server annotation: linked Kanban task is completed */
+  is_done?: boolean
   created_at: string
   updated_at: string
 }
@@ -146,6 +148,21 @@ export interface CalendarData {
   schemas: CalendarSchema[]
   timers: CalendarTimer[]
   quote: string
+  quote_author?: string
+  quote_source?: string
+  quote_fetched_at?: string
+}
+
+export interface QuoteOfTheDay {
+  text: string
+  author: string
+  source: string
+  fetched_at: string | null
+}
+
+export interface CalendarMeta {
+  timers: CalendarTimer[]
+  quote: QuoteOfTheDay
 }
 
 export interface CalendarBlockInput {

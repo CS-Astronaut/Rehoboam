@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -70,7 +71,19 @@ CALENDAR_SIDECAR_FILE = os.environ.get(
     "REHOBOAM_CALENDAR_FILE",
     os.path.expanduser("~/.cache/calendar_sidecar.json"),
 )
+QUOTE_URL = os.environ.get(
+    "REHOBOAM_QUOTE_URL",
+    "https://zenquotes.io/api/today",
+)
+QUOTE_REFRESH_SECONDS = int(
+    os.environ.get("REHOBOAM_QUOTE_REFRESH_SECONDS", "3600")
+)
+QUOTE_RETRY_SECONDS = int(
+    os.environ.get("REHOBOAM_QUOTE_RETRY_SECONDS", "300")
+)
 _calendar_lock = threading.RLock()
+_quote_refreshing = False
+_quote_last_attempt = 0.0
 STARTED_AT_TTL = 10  # seconds to cache the timew export used for started_at
 
 app = FastAPI(title="rehoboam-front API", docs_url="/api/docs")
@@ -650,6 +663,102 @@ def get_day(date: date = Query(...)) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# day-level time-entry mutations (delete / edit tracked & unmatched)
+# ---------------------------------------------------------------------------
+
+
+class DayEntryPatch(BaseModel):
+    seconds: int
+
+
+def _utc_placeholder(d: date) -> tuple[str, str]:
+    """Return a synthetic (start, end) pair at UTC noon of *d* for manually
+    adjusted single entries.  Noon avoids midnight boundary edge-cases with
+    the UTC-day window queries used by get_day / history."""
+    noon = datetime.combine(d, datetime.min.time().replace(hour=12)).astimezone(
+        timezone.utc
+    )
+    ts = noon.strftime("%Y-%m-%d %H:%M:%S")
+    return ts, ts
+
+
+@app.delete("/api/day/tracked/{task_id}")
+def delete_day_tracked(task_id: int, date: date = Query(...)) -> dict:
+    """Delete all time_entries for *task_id* on the given local calendar day."""
+    lo, hi = _utc_bounds(date, date)
+    with _db() as conn:
+        if conn.execute("SELECT 1 FROM tasks WHERE id = ?", (task_id,)).fetchone() is None:
+            raise HTTPException(status_code=404, detail=f"task {task_id} not found")
+        deleted = conn.execute(
+            "DELETE FROM time_entries WHERE task_id = ? AND start >= ? AND start < ?",
+            (task_id, lo, hi),
+        ).rowcount
+        conn.commit()
+    return {"ok": True, "task_id": task_id, "date": date.isoformat(), "deleted_rows": deleted}
+
+
+@app.patch("/api/day/tracked/{task_id}")
+def patch_day_tracked(task_id: int, body: DayEntryPatch, date: date = Query(...)) -> dict:
+    """Replace all time_entries for *task_id* on a day with a single entry of *seconds*."""
+    if body.seconds < 0:
+        raise HTTPException(status_code=422, detail="seconds must be >= 0")
+    lo, hi = _utc_bounds(date, date)
+    start, end = _utc_placeholder(date)
+    with _db() as conn:
+        if conn.execute("SELECT 1 FROM tasks WHERE id = ?", (task_id,)).fetchone() is None:
+            raise HTTPException(status_code=404, detail=f"task {task_id} not found")
+        conn.execute(
+            "DELETE FROM time_entries WHERE task_id = ? AND start >= ? AND start < ?",
+            (task_id, lo, hi),
+        )
+        if body.seconds > 0:
+            conn.execute(
+                "INSERT OR REPLACE INTO time_entries "
+                "(task_id, timew_id, start, end, duration_seconds) "
+                "VALUES (?, NULL, ?, ?, ?)",
+                (task_id, start, end, body.seconds),
+            )
+        conn.commit()
+    return {"ok": True, "task_id": task_id, "date": date.isoformat(), "seconds": body.seconds}
+
+
+@app.delete("/api/day/unmatched")
+def delete_day_unmatched(date: date = Query(...)) -> dict:
+    """Delete all unmatched (task_id IS NULL) time_entries on the given local calendar day."""
+    lo, hi = _utc_bounds(date, date)
+    with _db() as conn:
+        deleted = conn.execute(
+            "DELETE FROM time_entries WHERE task_id IS NULL AND start >= ? AND start < ?",
+            (lo, hi),
+        ).rowcount
+        conn.commit()
+    return {"ok": True, "date": date.isoformat(), "deleted_rows": deleted}
+
+
+@app.patch("/api/day/unmatched")
+def patch_day_unmatched(body: DayEntryPatch, date: date = Query(...)) -> dict:
+    """Replace all unmatched time_entries on a day with a single entry of *seconds*."""
+    if body.seconds < 0:
+        raise HTTPException(status_code=422, detail="seconds must be >= 0")
+    lo, hi = _utc_bounds(date, date)
+    start, end = _utc_placeholder(date)
+    with _db() as conn:
+        conn.execute(
+            "DELETE FROM time_entries WHERE task_id IS NULL AND start >= ? AND start < ?",
+            (lo, hi),
+        )
+        if body.seconds > 0:
+            conn.execute(
+                "INSERT OR REPLACE INTO time_entries "
+                "(task_id, timew_id, start, end, duration_seconds) "
+                "VALUES (NULL, NULL, ?, ?, ?)",
+                (start, end, body.seconds),
+            )
+        conn.commit()
+    return {"ok": True, "date": date.isoformat(), "seconds": body.seconds}
+
+
 @app.get("/api/live")
 def get_live() -> dict:
     snap = _read_snapshot()
@@ -889,12 +998,16 @@ class CalendarTimerUpdate(BaseModel):
     color: Optional[str] = None
 
 
-class CalendarQuoteUpdate(BaseModel):
-    text: str = ""
-
-
 def _calendar_default() -> dict[str, Any]:
-    return {"blocks": [], "schemas": [], "timers": [], "quote": ""}
+    return {
+        "blocks": [],
+        "schemas": [],
+        "timers": [],
+        "quote": "",
+        "quote_author": "",
+        "quote_source": "",
+        "quote_fetched_at": "",
+    }
 
 
 def _load_calendar() -> dict[str, Any]:
@@ -906,14 +1019,23 @@ def _load_calendar() -> dict[str, Any]:
     if not isinstance(raw, dict):
         return _calendar_default()
     data = _calendar_default()
-    for key in ("blocks", "schemas", "timers", "quote"):
+    for key in (
+        "blocks",
+        "schemas",
+        "timers",
+        "quote",
+        "quote_author",
+        "quote_source",
+        "quote_fetched_at",
+    ):
         if key in raw:
             data[key] = raw[key]
     for key in ("blocks", "schemas", "timers"):
         if not isinstance(data[key], list):
             data[key] = []
-    if not isinstance(data["quote"], str):
-        data["quote"] = ""
+    for key in ("quote", "quote_author", "quote_source", "quote_fetched_at"):
+        if not isinstance(data[key], str):
+            data[key] = ""
     return data
 
 
@@ -924,6 +1046,85 @@ def _save_calendar(data: dict[str, Any]) -> None:
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
     os.replace(tmp, CALENDAR_SIDECAR_FILE)
+
+
+def _quote_is_stale(data: dict[str, Any]) -> bool:
+    if not data.get("quote"):
+        return True
+    fetched_at = data.get("quote_fetched_at")
+    if not fetched_at:
+        return True
+    try:
+        fetched = datetime.fromisoformat(str(fetched_at).replace("Z", "+00:00"))
+        if fetched.tzinfo is None:
+            fetched = fetched.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - fetched).total_seconds()
+    except (TypeError, ValueError):
+        return True
+    return age >= QUOTE_REFRESH_SECONDS
+
+
+def _fetch_quote_of_the_day() -> Optional[dict[str, str]]:
+    request = urllib.request.Request(
+        QUOTE_URL,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "rehoboam-dashboard/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=6) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except Exception:
+        return None
+
+    if isinstance(payload, list):
+        item = payload[0] if payload else None
+    else:
+        item = payload
+    if not isinstance(item, dict):
+        return None
+
+    text = str(
+        item.get("q") or item.get("quote") or item.get("content") or ""
+    ).strip()
+    author = str(item.get("a") or item.get("author") or "").strip()
+    if not text:
+        return None
+    return {"quote": text, "quote_author": author}
+
+
+def _refresh_quote_worker() -> None:
+    global _quote_refreshing
+    try:
+        result = _fetch_quote_of_the_day()
+        if result:
+            with _calendar_lock:
+                data = _load_calendar()
+                data["quote"] = result["quote"]
+                data["quote_author"] = result["quote_author"]
+                data["quote_source"] = QUOTE_URL
+                data["quote_fetched_at"] = _calendar_now_iso()
+                _save_calendar(data)
+    finally:
+        with _calendar_lock:
+            _quote_refreshing = False
+
+
+def _maybe_refresh_quote() -> None:
+    global _quote_refreshing, _quote_last_attempt
+    with _calendar_lock:
+        if _quote_refreshing:
+            return
+        data = _load_calendar()
+        if not _quote_is_stale(data):
+            return
+        now = time.monotonic()
+        if now - _quote_last_attempt < QUOTE_RETRY_SECONDS:
+            return
+        _quote_last_attempt = now
+        _quote_refreshing = True
+    threading.Thread(target=_refresh_quote_worker, daemon=True).start()
 
 
 def _calendar_date(value: Any) -> Optional[date]:
@@ -1094,9 +1295,11 @@ def _prune_calendar_blocks(data: dict[str, Any]) -> bool:
             continue
     if not linked:
         return False
+    # Keep blocks for completed tasks too: they are the calendar history of
+    # actions taken. Only drop blocks whose linked task was deleted.
     with _db() as conn:
-        rows = conn.execute("SELECT id FROM tasks WHERE is_done = 0").fetchall()
-    active = {int(row["id"]) for row in rows}
+        rows = conn.execute("SELECT id FROM tasks").fetchall()
+    existing = {int(row["id"]) for row in rows}
     kept: list[dict[str, Any]] = []
     for block in data["blocks"]:
         if not isinstance(block, dict):
@@ -1106,7 +1309,7 @@ def _prune_calendar_blocks(data: dict[str, Any]) -> bool:
             kept.append(block)
             continue
         try:
-            if int(value) in active:
+            if int(value) in existing:
                 kept.append(block)
         except (TypeError, ValueError):
             kept.append(block)
@@ -1114,6 +1317,40 @@ def _prune_calendar_blocks(data: dict[str, Any]) -> bool:
         return False
     data["blocks"] = kept
     return True
+
+
+def _annotate_calendar_done(blocks: list[dict[str, Any]]) -> None:
+    """Expose whether each block's linked task is done (transient, never saved)."""
+    linked: set[int] = set()
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        value = block.get("board_task_id")
+        if value is None:
+            continue
+        try:
+            linked.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    done: dict[int, bool] = {}
+    if linked:
+        placeholders = ",".join("?" * len(linked))
+        with _db() as conn:
+            rows = conn.execute(
+                f"SELECT id, is_done FROM tasks WHERE id IN ({placeholders})",
+                sorted(linked),
+            ).fetchall()
+        done = {int(row["id"]): bool(row["is_done"]) for row in rows}
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        value = block.get("board_task_id")
+        try:
+            block["is_done"] = (
+                done.get(int(value), False) if value is not None else False
+            )
+        except (TypeError, ValueError):
+            block["is_done"] = False
 
 
 def _calendar_blocks_in_range(
@@ -1179,17 +1416,38 @@ def get_calendar(
 ) -> dict:
     end = to or datetime.now().date()
     begin = frm or (end - timedelta(days=6))
+    _maybe_refresh_quote()
     with _calendar_lock:
         data = _load_calendar()
         if _prune_calendar_blocks(data):
             _save_calendar(data)
         blocks = _calendar_blocks_in_range(data["blocks"], begin, end)
+        _annotate_calendar_done(blocks)
     return {
         "blocks": blocks,
         "schemas": data["schemas"],
         "timers": data["timers"],
         "quote": data["quote"],
+        "quote_author": data["quote_author"],
+        "quote_source": data["quote_source"],
+        "quote_fetched_at": data["quote_fetched_at"],
     }
+
+
+@app.get("/api/calendar/meta")
+def get_calendar_meta() -> dict:
+    _maybe_refresh_quote()
+    with _calendar_lock:
+        data = _load_calendar()
+        return {
+            "timers": data["timers"],
+            "quote": {
+                "text": data["quote"],
+                "author": data["quote_author"],
+                "source": data["quote_source"],
+                "fetched_at": data["quote_fetched_at"] or None,
+            },
+        }
 
 
 @app.post("/api/calendar/blocks")
@@ -1329,6 +1587,7 @@ def update_calendar_block(block_id: str, body: CalendarBlockUpdate) -> dict:
 
         block["updated_at"] = _calendar_now_iso()
         _save_calendar(data)
+        _annotate_calendar_done([block])
     return {"block": block}
 
 
@@ -1532,12 +1791,3 @@ def delete_calendar_timer(timer_id: str) -> dict:
             )
         _save_calendar(data)
     return {"ok": True, "deleted": timer_id}
-
-
-@app.put("/api/calendar/quote")
-def set_calendar_quote(body: CalendarQuoteUpdate) -> dict:
-    with _calendar_lock:
-        data = _load_calendar()
-        data["quote"] = body.text
-        _save_calendar(data)
-    return {"quote": data["quote"]}

@@ -1,8 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import {
-  floatingPlacement,
-  type FloatingPoint,
-} from '../../lib/calendar'
+import { useEffect, useState } from 'react'
+import { type FloatingPoint } from '../../lib/calendar'
+import { useFloatingPosition } from '../../hooks/useFloatingPosition'
 import { groupColor } from '../../lib/format'
 import type { CalendarBlock, Group } from '../../types'
 import { DualDatePicker, TimeRangePicker } from './DualDatePicker'
@@ -47,7 +45,7 @@ export function TaskPopover({
   onDelete,
   onCancel,
 }: Props) {
-  const rootRef = useRef<HTMLDivElement>(null)
+  const { ref: rootRef, position } = useFloatingPosition(anchor, 12)
   const [dateKey, setDateKey] = useState(initial?.date ?? draft.date)
   const [start, setStart] = useState(initial?.start_time ?? draft.start_time)
   const [end, setEnd] = useState(initial?.end_time ?? draft.end_time)
@@ -61,6 +59,7 @@ export function TaskPopover({
   const [groupOpen, setGroupOpen] = useState(false)
 
   const linked = initial?.board_task_id !== null && initial?.board_task_id !== undefined
+  const done = initial?.is_done === true
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
@@ -77,9 +76,7 @@ export function TaskPopover({
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [onCancel])
-
-  const placement = floatingPlacement(anchor, 388, 630)
+  }, [onCancel, rootRef])
 
   const options: Group[] = groups.filter(
     (group) => group.name.toLowerCase() !== 'done',
@@ -109,8 +106,13 @@ export function TaskPopover({
   return (
     <div
       ref={rootRef}
-      style={{ left: placement.left, top: placement.top }}
-      className="fixed z-50 w-[388px] rounded-xl border border-line bg-panel p-4 shadow-2xl"
+      style={{
+        left: position.left,
+        top: position.top,
+        width: 'min(388px, calc(100vw - 1rem))',
+        maxHeight: 'calc(100dvh - 1rem)',
+      }}
+      className="fixed z-50 overflow-y-auto rounded-xl border border-line bg-panel p-4 shadow-2xl"
     >
       <form
         onSubmit={(event) => {
@@ -123,8 +125,12 @@ export function TaskPopover({
             {initial ? 'Edit task' : 'New task'}
           </h3>
           {initial && (
-            <span className="rounded-full border border-line px-2 py-0.5 text-[10px] text-dim">
-              {linked ? 'Kanban linked' : 'Temporary'}
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                done ? 'border-green/40 text-green' : 'border-line text-dim'
+              }`}
+            >
+              {done ? '✓ Done' : linked ? 'Kanban linked' : 'Temporary'}
             </span>
           )}
           <button

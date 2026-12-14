@@ -26,7 +26,6 @@ import { dateToKey, groupColor, shiftDayKey } from '../lib/format'
 import type {
   CalendarBlock,
   CalendarSchema,
-  CalendarTimer,
 } from '../types'
 import { CalendarContextMenu } from '../components/calendar/CalendarContextMenu'
 import {
@@ -35,8 +34,6 @@ import {
   type TaskSaveValues,
 } from '../components/calendar/TaskPopover'
 import { TaskSchemaModal } from '../components/calendar/TaskSchemaModal'
-import { TimerPopover } from '../components/calendar/TimerPopover'
-import { TimerRing } from '../components/calendar/TimerRing'
 import { WeekHeader } from '../components/calendar/WeekHeader'
 
 const CALENDAR_MS = 20000
@@ -46,11 +43,6 @@ const GUTTER_PX = 56
 type EditorState =
   | { kind: 'create'; draft: TaskDraft; anchor: FloatingPoint }
   | { kind: 'edit'; block: CalendarBlock; anchor: FloatingPoint }
-
-interface TimerEditorState {
-  timer: CalendarTimer | null
-  anchor: FloatingPoint
-}
 
 interface ContextState {
   x: number
@@ -122,14 +114,9 @@ export function Calendar() {
   const board = usePolling(api.board, BOARD_MS)
 
   const [blocks, setBlocks] = useState<CalendarBlock[]>([])
-  const [timers, setTimers] = useState<CalendarTimer[]>([])
   const [schemas, setSchemas] = useState<CalendarSchema[]>([])
-  const [quote, setQuote] = useState('')
-  const [quoteDraft, setQuoteDraft] = useState('')
-  const [quoteEditing, setQuoteEditing] = useState(false)
 
   const [editor, setEditor] = useState<EditorState | null>(null)
-  const [timerEditor, setTimerEditor] = useState<TimerEditorState | null>(null)
   const [context, setContext] = useState<ContextState | null>(null)
   const [schemaModalOpen, setSchemaModalOpen] = useState(false)
   const [draft, setDraft] = useState<TaskDraft | null>(null)
@@ -144,8 +131,6 @@ export function Calendar() {
   const resizeDragRef = useRef<ResizeDrag | null>(null)
   const draftRef = useRef<TaskDraft | null>(null)
   const previewRef = useRef<PreviewState | null>(null)
-  const quoteSavingRef = useRef(false)
-  const quoteCancelRef = useRef(false)
 
   const groups = useMemo(() => board.data?.groups ?? [], [board.data])
 
@@ -159,9 +144,7 @@ export function Calendar() {
   useEffect(() => {
     if (!calendar.data) return
     setBlocks(calendar.data.blocks)
-    setTimers(calendar.data.timers)
     setSchemas(calendar.data.schemas)
-    setQuote(calendar.data.quote)
   }, [calendar.data])
 
   useEffect(() => {
@@ -571,58 +554,6 @@ export function Calendar() {
     }
   }
 
-  const saveTimer = async (input: {
-    title: string
-    target_at: string
-    color: string
-  }) => {
-    try {
-      if (timerEditor?.timer) {
-        const response = await api.updateCalendarTimer(
-          timerEditor.timer.id,
-          input,
-        )
-        setTimers((current) =>
-          current.map((timer) =>
-            timer.id === response.timer.id ? response.timer : timer,
-          ),
-        )
-      } else {
-        const response = await api.createCalendarTimer(input)
-        setTimers((current) => [...current, response.timer])
-      }
-      setTimerEditor(null)
-      calendar.refresh()
-    } catch (error) {
-      setNotice(errorText(error, 'timer save failed'))
-    }
-  }
-
-  const deleteTimer = async (timerId: string) => {
-    try {
-      await api.deleteCalendarTimer(timerId)
-      setTimers((current) => current.filter((timer) => timer.id !== timerId))
-      calendar.refresh()
-    } catch (error) {
-      setNotice(errorText(error, 'timer delete failed'))
-    }
-  }
-
-  const saveQuote = async () => {
-    if (quoteSavingRef.current) return
-    quoteSavingRef.current = true
-    const text = quoteDraft
-    setQuoteEditing(false)
-    try {
-      const response = await api.setCalendarQuote(text)
-      setQuote(response.quote)
-    } catch (error) {
-      setNotice(errorText(error, 'quote save failed'))
-    } finally {
-      quoteSavingRef.current = false
-    }
-  }
-
   const saveSchema = async (name: string, blockIds: string[]) => {
     try {
       const response = await api.saveCalendarSchema({
@@ -687,93 +618,7 @@ export function Calendar() {
 
   return (
     <>
-      <div className="flex h-[calc(100vh-4rem)] flex-col gap-2 overflow-hidden rounded-xl border border-line bg-panel p-3">
-        <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-line/70 bg-bg-deep/40 px-2.5 py-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              title="Add countdown timer"
-              aria-label="Add countdown timer"
-              onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect()
-                setTimerEditor({
-                  timer: null,
-                  anchor: { x: rect.right, y: rect.bottom },
-                })
-              }}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-bg-deep/70 text-lg font-semibold text-dim transition-colors hover:border-blue/60 hover:text-blue"
-            >
-              +
-            </button>
-            {timers.map((timer) => (
-              <TimerRing
-                key={timer.id}
-                timer={timer}
-                now={now}
-                onEdit={(value, anchor) =>
-                  setTimerEditor({ timer: value, anchor })
-                }
-                onDelete={(timerId) => void deleteTimer(timerId)}
-              />
-            ))}
-          </div>
-
-          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setSchemaModalOpen(true)}
-              className="shrink-0 rounded-md border border-line px-2.5 py-1.5 text-[10px] text-dim transition-colors hover:border-blue/60 hover:text-blue"
-            >
-              Save as Task Schema
-            </button>
-            <div className="min-w-0 max-w-2xl flex-1">
-              <p className="text-[9px] font-semibold tracking-widest text-dim uppercase">
-                Quote of the day
-              </p>
-              {quoteEditing ? (
-                <input
-                  autoFocus
-                  value={quoteDraft}
-                  onChange={(event) => setQuoteDraft(event.target.value)}
-                  onBlur={() => {
-                    if (quoteCancelRef.current) {
-                      quoteCancelRef.current = false
-                      return
-                    }
-                    void saveQuote()
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault()
-                      event.currentTarget.blur()
-                    }
-                    if (event.key === 'Escape') {
-                      event.preventDefault()
-                      quoteCancelRef.current = true
-                      setQuoteEditing(false)
-                    }
-                  }}
-                  className="w-full rounded-md border border-blue/50 bg-bg-deep/80 px-2 py-1 text-xs text-fg placeholder:text-dim/70 focus:outline-none"
-                  placeholder="Write today's quote…"
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuoteDraft(quote)
-                    quoteCancelRef.current = false
-                    setQuoteEditing(true)
-                  }}
-                  className="w-full truncate rounded-md border border-transparent px-2 py-1 text-left text-xs text-fg/85 transition-colors hover:border-line hover:bg-panel-hover/40"
-                  title={quote || 'Click to add the quote of the day'}
-                >
-                  {quote || 'Click to add the quote of the day'}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
+      <div className="flex h-full w-full flex-col overflow-hidden bg-bg">
         <WeekHeader
           weekStart={weekStart}
           onPrev={() => setWeekStart((current) => shiftDayKey(current, -7))}
@@ -783,7 +628,7 @@ export function Calendar() {
 
         <div
           ref={scrollRef}
-          className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-line bg-bg-deep/30"
+          className="min-h-0 flex-1 overflow-y-auto"
         >
           <div
             className="relative"
@@ -819,8 +664,6 @@ export function Calendar() {
                     onPointerCancel={cancelCreate}
                     className={`relative border-x border-b border-line/60 ${
                       isToday ? 'bg-blue/[0.025]' : ''
-                    } ${dayIndex === 0 ? 'rounded-bl-xl' : ''} ${
-                      dayIndex === 6 ? 'rounded-br-xl' : ''
                     }`}
                   >
                     {HALF_HOURS.map((half) => (
@@ -859,10 +702,11 @@ export function Calendar() {
                       const width = 100 / columns
                       const color = groupColor(block.group_name)
                       const isSource = preview?.id === block.id
+                      const done = block.is_done === true
                       return (
                         <div
                           key={block.id}
-                          title={`${block.title}${block.notes ? `\n${block.notes}` : ''}`}
+                          title={`${block.title}${block.notes ? `\n${block.notes}` : ''}${done ? '\n✓ done' : ''}`}
                           onPointerDown={(event) => startMove(event, block, dayIndex)}
                           onPointerMove={moveBlock}
                           onPointerUp={finishMove}
@@ -891,7 +735,15 @@ export function Calendar() {
                               >
                                 {block.group_name}
                               </span>
-                              <span className="font-semibold">{block.title}</span>
+                              <span
+                                className={`font-semibold ${
+                                  done
+                                    ? 'text-dim line-through decoration-dim/60'
+                                    : ''
+                                }`}
+                              >
+                                {block.title}
+                              </span>
                             </p>
                             <p className="truncate font-mono text-[9px] tabular-nums text-fg/60">
                               {isSource
@@ -939,7 +791,13 @@ export function Calendar() {
                           borderColor: groupColor(previewBlock.group_name),
                         }}
                       >
-                        <p className="truncate font-semibold">
+                        <p
+                          className={`truncate font-semibold ${
+                            previewBlock.is_done
+                              ? 'text-dim line-through decoration-dim/60'
+                              : ''
+                          }`}
+                        >
                           {previewBlock.title}
                         </p>
                         <p className="truncate font-mono text-[9px] tabular-nums text-fg/80">
@@ -994,16 +852,6 @@ export function Calendar() {
           onSave={saveTask}
           onDelete={editor.kind === 'edit' ? deleteTask : undefined}
           onCancel={closeEditor}
-        />
-      )}
-
-      {timerEditor && (
-        <TimerPopover
-          key={timerEditor.timer?.id ?? 'new-timer'}
-          initial={timerEditor.timer}
-          anchor={timerEditor.anchor}
-          onSave={saveTimer}
-          onCancel={() => setTimerEditor(null)}
         />
       )}
 
