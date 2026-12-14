@@ -38,6 +38,7 @@ from pydantic import BaseModel
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import rehoboam_db  # resolves REHOBOAM_DB_PATH from $XDG_CONFIG_HOME/rehoboam/config
+import rehoboam_exporter  # no cycle: exporter imports rehoboam_db only
 
 SNAPSHOT_FILE = os.path.expanduser("~/.cache/rehoboam_widget.json")
 SNAPSHOT_MAX_AGE = 5  # seconds before the snapshot is considered stale
@@ -146,7 +147,17 @@ def _active_start_time() -> Optional[str]:
 
 
 def _read_snapshot() -> Optional[dict]:
-    """Returns the widget snapshot if present and fresh, else None."""
+    """Live widget payload, or None when it is missing or stale.
+
+    Primary source is the exporter thread's in-process state, which is fresh by
+    construction. The JSON file is read only when no exporter thread is running
+    (`rehoboam-app --no-exporter`, or a standalone exporter process).
+    """
+    snap = rehoboam_exporter.LAST_SNAPSHOT
+    if snap is not None:
+        if time.monotonic() - rehoboam_exporter.LAST_SNAPSHOT_AT > SNAPSHOT_MAX_AGE * 2:
+            return None  # exporter thread died or wedged; do not serve stale state
+        return snap
     try:
         age = time.time() - os.path.getmtime(SNAPSHOT_FILE)
         if age > SNAPSHOT_MAX_AGE:
@@ -385,13 +396,8 @@ class GroupMove(BaseModel):
 
 
 def _push_widget_snapshot() -> None:
-    """Best-effort instant refresh of the HAL-Octopus snapshot after a move."""
-    try:
-        from rehoboam_exporter import publish_snapshot
-
-        publish_snapshot()
-    except Exception:
-        pass
+    """Instant refresh after a mutation; publish_snapshot swallows its own errors."""
+    rehoboam_exporter.publish_snapshot()
 
 
 def _require_task(conn: sqlite3.Connection, task_id: int) -> None:

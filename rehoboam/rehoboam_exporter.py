@@ -43,6 +43,12 @@ CACHE_FILE = os.path.expanduser("~/.cache/rehoboam_widget.json")
 TMP_FILE = CACHE_FILE + f".{os.getpid()}.tmp"
 LOCK_FILE = os.path.expanduser("~/.cache/rehoboam_widget.lock")
 
+# In-process live state. The API reads this instead of the JSON file when the
+# exporter runs as a thread of the API process, which is the normal case.
+# The file is only a fallback for `rehoboam-app --no-exporter` / standalone.
+LAST_SNAPSHOT = None
+LAST_SNAPSHOT_AT = 0.0  # time.monotonic() of the last successful build
+
 POLL_SECONDS = 1.0
 IMPORT_EVERY_TICKS = 30  # re-import finished timew intervals into the DB
 IDLE_RECHECK_TICKS = 3  # while idle, re-check for a new interval every N seconds
@@ -138,6 +144,9 @@ def build_payload(tasks, active_task_id, today_durs, tracking, error=None, life=
 
 
 def atomic_write(payload):
+    global LAST_SNAPSHOT, LAST_SNAPSHOT_AT
+    LAST_SNAPSHOT = payload
+    LAST_SNAPSHOT_AT = time.monotonic()
     with open(TMP_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
         f.flush()
@@ -248,7 +257,16 @@ def publish_snapshot():
         pass
 
 
-def main():
+def run_loop(stop=None):
+    """Exporter tick loop. Returns 0 on clean stop.
+
+    Safe to call from a thread: the flock is the real mutual-exclusion
+    guarantee, so an accidental second process still errors out instead of
+    double-writing the DB.
+    """
+    import threading
+
+    stop = stop or threading.Event()
     os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
     rehoboam_db.init_db()
 
@@ -262,7 +280,7 @@ def main():
     tick = 0
     last_active_start = ""  # "" forces a full first tick so the cache is seeded
     try:
-        while True:
+        while not stop.is_set():
             tick += 1
             # Fully idle: the payload can't change, so only re-check for a new
             # interval occasionally instead of exporting timew every second.
@@ -277,7 +295,7 @@ def main():
                 except Exception:
                     active = False
                 if not active:
-                    time.sleep(POLL_SECONDS)
+                    stop.wait(POLL_SECONDS)
                     continue
             error = None
             try:
@@ -296,7 +314,7 @@ def main():
             except Exception as exc:  # keep the widget alive on any failure
                 error = str(exc)
                 atomic_write(build_payload([], None, {}, False, error=error))
-            time.sleep(POLL_SECONDS)
+            stop.wait(POLL_SECONDS)
     except KeyboardInterrupt:
         pass
     finally:
@@ -307,6 +325,10 @@ def main():
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
         lock_fd.close()
     return 0
+
+
+def main():
+    return run_loop()
 
 
 if __name__ == "__main__":
