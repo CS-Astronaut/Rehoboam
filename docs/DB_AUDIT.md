@@ -174,5 +174,6 @@ One coherent **storage-hardening pass**: **✅ RESOLVED** — items A–E below 
 
 > **Schema evolution log:**
 > - **v2:** `user_version` versioning introduced; `tasks.is_postponed` added (preserving `group_id`); `groups.name` made `COLLATE NOCASE`; `time_entries` standardized to strict UTC, unused `timew_id` dropped, and deduplicated via `UNIQUE(start)`; `move_task` resequences target positions; TimeWarrior group tags participate in interval matching.
-> - **v3 (current):** Added `calendar_document` (single-row JSON store for blocks, schemas, timers, and cached daily quote) and `task_postpone_ts` (`postponed_at` sidecar table) inside `rehoboam.db`, replacing legacy `~/.cache` JSON files with one-time auto-import.
+> - **v3:** Added `calendar_document` (single-row JSON store for blocks, schemas, timers, and cached daily quote) and `task_postpone_ts` (`postponed_at` sidecar table) inside `rehoboam.db`, replacing legacy `~/.cache` JSON files with one-time auto-import.
+> - **v4 (current):** Added `groups.is_board_hidden` (`DEFAULT 0`) so web/Qt Kanban group visibility persists in `rehoboam.db` across app restarts.
 > - **Habits storage:** `habits` and `habit_completions` tables live in `~/.config/rehoboam/habits.db` (respecting `XDG_CONFIG_HOME` via `rehoboam_db.CONFIG_DIR`).

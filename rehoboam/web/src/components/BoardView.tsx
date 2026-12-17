@@ -1,17 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import { useVisibleGroups } from '../hooks/useVisibleGroups'
-import { formatDuration, groupColor } from '../lib/format'
+import { groupColor, syncGroupColors } from '../lib/format'
+import type { Board, BoardTask } from '../types'
+import { BoardSidebarRail } from './board/BoardSidebarRail'
+import {
+  groupViewKey,
+  RAIL_ALL,
+  RAIL_DONE,
+  RAIL_POSTPONED,
+  type RailGroupItem,
+  type RailView,
+} from './board/rail'
+import { BoardTaskRow, DoneTaskRow } from './board/BoardTaskRow'
+import { QuickAddBar } from './board/QuickAddBar'
 import { AddToCalendarPopover } from './calendar/AddToCalendarPopover'
 import { BoardTaskContextMenu } from './calendar/BoardTaskContextMenu'
 import { Skeleton } from './Skeleton'
-import type { Board, BoardTask, Group } from '../types'
 import { Card } from './TrackingCard'
 
 interface Props {
   board: Board | null
   /** immediate refetch of board data (called after a successful mutation) */
-  refreshBoard: () => void
+  refreshBoard: () => Promise<boolean> | void
   /** immediate refetch of live tracking state */
   refreshLive: () => void
   /** task currently tracking (from /api/live) — protected from deletion */
@@ -21,11 +31,55 @@ interface Props {
 }
 
 const DONE = 'done'
-const POSTPONED = 'postponed'
 const MIME = 'text/plain'
 /** drag payload: JSON array of task ids (text/plain stays as single-id fallback) */
 const DND_MIME = 'application/x-rehoboam-tasks'
-const DEFAULT_BACKLOG_LIMIT = 5
+const DEFAULT_BACKLOG_LIMIT = 20
+const RAIL_VIEW_KEY = 'rehoboam.board.rail-view'
+const QUICK_ADD_GROUP_KEY = 'rehoboam.board.quick-add-group'
+
+function readStoredRailView(): RailView {
+  try {
+    const raw = localStorage.getItem(RAIL_VIEW_KEY)
+    if (
+      raw === RAIL_ALL ||
+      raw === RAIL_POSTPONED ||
+      raw === RAIL_DONE ||
+      (raw !== null && raw.startsWith('group:') && raw.length > 'group:'.length)
+    ) {
+      return raw as RailView
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return RAIL_ALL
+}
+
+function writeStoredRailView(view: RailView): void {
+  try {
+    localStorage.setItem(RAIL_VIEW_KEY, view)
+  } catch {
+    /* private mode etc. */
+  }
+}
+
+function readStoredQuickAddGroup(): string {
+  try {
+    const raw = localStorage.getItem(QUICK_ADD_GROUP_KEY)
+    if (raw && raw.trim()) return raw.trim()
+  } catch {
+    /* ignore storage errors */
+  }
+  return 'todo'
+}
+
+function writeStoredQuickAddGroup(groupName: string): void {
+  try {
+    localStorage.setItem(QUICK_ADD_GROUP_KEY, groupName)
+  } catch {
+    /* private mode etc. */
+  }
+}
 
 export function BoardView({
   board,
@@ -38,20 +92,33 @@ export function BoardView({
   const [overrides, setOverrides] = useState<Map<number, number>>(new Map())
   // optimistic deletes: hidden from the UI until a poll confirms removal
   const [hidden, setHidden] = useState<Set<number>>(new Set())
+  // optimistic completions: avoids depending on a legacy `done` group row
+  const [completing, setCompleting] = useState<Set<number>>(new Set())
   // optimistic postpone / rescue flags: win until a poll confirms
   const [postponing, setPostponing] = useState<Set<number>>(new Set())
   const [unpostponing, setUnpostponing] = useState<Set<number>>(new Set())
+  // optimistic renames: taskId -> updated title until poll confirms
+  const [titleOverrides, setTitleOverrides] = useState<Map<number, string>>(
+    new Map(),
+  )
+
+  const [railView, setRailView] = useState<RailView>(readStoredRailView)
+  const [quickAddGroup, setQuickAddGroup] = useState<string>(
+    readStoredQuickAddGroup,
+  )
+  const [filterQuery, setFilterQuery] = useState('')
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<number>>(new Set())
+  const [inlineAddGroupId, setInlineAddGroupId] = useState<number | null>(null)
+  const [postponedExpanded, setPostponedExpanded] = useState(false)
+  const [doneExpanded, setDoneExpanded] = useState(false)
+
   const [selection, setSelection] = useState<Set<number>>(new Set())
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [addingTo, setAddingTo] = useState<number | null>(null)
+  const [editingTaskId, setEditingTaskId] = useState<number | null>(null)
+  const [draggingIds, setDraggingIds] = useState<number[]>([])
   const [dragOverKey, setDragOverKey] = useState<string | null>(null)
   const [busyTaskId, setBusyTaskId] = useState<number | null>(null)
-  const [postponedFilter, setPostponedFilter] = useState('')
-  const [postponedExpanded, setPostponedExpanded] = useState(false)
-  const [doneFilter, setDoneFilter] = useState('')
-  const [doneExpanded, setDoneExpanded] = useState(false)
-  const [edgeFade, setEdgeFade] = useState({ left: false, right: false })
-  const stripRef = useRef<HTMLDivElement>(null)
+
   const [notice, setNotice] = useState<{
     text: string
     tone: 'error' | 'success'
@@ -65,17 +132,13 @@ export function BoardView({
     task: BoardTask
     anchor: { x: number; y: number }
   } | null>(null)
-  const lastClicked = useRef<{ id: number; colKey: string } | null>(null)
+  const lastClickedId = useRef<number | null>(null)
 
-  const allGroups = useMemo(() => board?.groups ?? [], [board])
-  const { isVisible, toggle } = useVisibleGroups(
-    useMemo(() => allGroups.map((g) => g.id), [allGroups]),
-  )
-
-  const doneGroupId = useMemo(
-    () => allGroups.find((g) => g.name.toLowerCase() === DONE)?.id ?? null,
-    [allGroups],
-  )
+  const allGroups = useMemo(() => {
+    const groups = board?.groups ?? []
+    if (groups.length > 0) syncGroupColors(groups.map((g) => g.name))
+    return groups
+  }, [board])
 
   // drop optimistic state once polled data confirms the change landed
   useEffect(() => {
@@ -86,13 +149,7 @@ export function BoardView({
       let changed = false
       for (const [taskId, groupId] of prev) {
         const real = board.tasks.find((t) => t.id === taskId)
-        // completions keep their original group_id, so a done-targeting
-        // override clears on is_done instead
-        if (
-          real &&
-          (real.group_id === groupId ||
-            (groupId === doneGroupId && real.is_done === 1))
-        ) {
+        if (!real || (real.group_id === groupId && real.is_postponed === 0)) {
           next.delete(taskId)
           changed = true
         }
@@ -103,6 +160,16 @@ export function BoardView({
       if (prev.size === 0) return prev
       const present = new Set(board.tasks.map((t) => t.id))
       const next = new Set([...prev].filter((id) => present.has(id)))
+      return next.size === prev.size ? prev : next
+    })
+    setCompleting((prev) => {
+      if (prev.size === 0) return prev
+      const next = new Set(
+        [...prev].filter((id) => {
+          const real = board.tasks.find((t) => t.id === id)
+          return real !== undefined && !real.is_done
+        }),
+      )
       return next.size === prev.size ? prev : next
     })
     setPostponing((prev) => {
@@ -123,7 +190,20 @@ export function BoardView({
       )
       return next.size === prev.size ? prev : next
     })
-  }, [board, doneGroupId])
+    setTitleOverrides((prev) => {
+      if (prev.size === 0) return prev
+      const next = new Map(prev)
+      let changed = false
+      for (const [taskId, updatedTitle] of prev) {
+        const real = board.tasks.find((t) => t.id === taskId)
+        if (!real || real.description === updatedTitle) {
+          next.delete(taskId)
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [board])
 
   useEffect(() => {
     if (!notice) return
@@ -138,18 +218,18 @@ export function BoardView({
     return () => clearTimeout(timer)
   }, [confirmDelete])
 
-  // esc clears selection / pending confirmation / open add-input
+  // esc clears selection / pending confirmation / inline add
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (taskMenu || calendarTask) return
+      if (taskMenu || calendarTask || editingTaskId !== null) return
       setSelection(new Set())
       setConfirmDelete(false)
-      setAddingTo(null)
+      setInlineAddGroupId(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [taskMenu, calendarTask])
+  }, [taskMenu, calendarTask, editingTaskId])
 
   const isPostponed = useCallback(
     (t: BoardTask) =>
@@ -158,7 +238,8 @@ export function BoardView({
   )
 
   const effectiveGroup = useCallback(
-    (t: { id: number; group_id: number }): number => overrides.get(t.id) ?? t.group_id,
+    (t: { id: number; group_id: number }): number =>
+      overrides.get(t.id) ?? t.group_id,
     [overrides],
   )
 
@@ -168,126 +249,258 @@ export function BoardView({
     setSelection((prev) => {
       if (prev.size === 0) return prev
       const valid = new Set(
-        board.tasks.filter((t) => !t.is_done && !hidden.has(t.id)).map((t) => t.id),
+        board.tasks
+          .filter(
+            (t) => !t.is_done && !hidden.has(t.id) && !completing.has(t.id),
+          )
+          .map((t) => t.id),
       )
       const next = new Set([...prev].filter((id) => valid.has(id)))
       return next.size === prev.size ? prev : next
     })
-  }, [board, hidden])
+  }, [board, hidden, completing])
 
-  const columns = useMemo(() => {
+  const displayTasks = useMemo(() => {
     if (!board) return []
-    const open = board.tasks.filter(
-      (t) =>
-        !t.is_done &&
-        !hidden.has(t.id) &&
-        // a move override wins over the postponed flag (rescue in flight)
-        (overrides.has(t.id) || !isPostponed(t)),
-    )
-    return allGroups
-      .filter((g) => g.name.toLowerCase() !== DONE && isVisible(g.id))
-      .map((g: Group) => ({
-        group: g,
-        tasks: open
-          .filter((t) => effectiveGroup(t) === g.id)
-          .sort(
-            (a, b) =>
-              b.created_at.localeCompare(a.created_at) || b.id - a.id,
-          ),
-      }))
-  }, [board, allGroups, isVisible, effectiveGroup, hidden, isPostponed, overrides])
+    if (titleOverrides.size === 0) return board.tasks
+    return board.tasks.map((t) => {
+      const nextTitle = titleOverrides.get(t.id)
+      return nextTitle !== undefined ? { ...t, description: nextTitle } : t
+    })
+  }, [board, titleOverrides])
 
-  const doneTasks = useMemo(() => {
-    if (!board) return []
-    return board.tasks
-      .filter((t) => t.is_done && !hidden.has(t.id) && !overrides.has(t.id))
-      // completion time = updated_at (mark_task_done bumps it), newest first
-      .sort(
-        (a, b) =>
-          b.updated_at.localeCompare(a.updated_at) || b.id - a.id,
-      )
-  }, [board, hidden, overrides])
+  const groupNameById = useMemo(() => {
+    const m = new Map<number, string>()
+    for (const g of allGroups) m.set(g.id, g.name)
+    return m
+  }, [allGroups])
 
-  const postponedTasks = useMemo(() => {
-    if (!board) return []
-    return board.tasks
-      .filter(
+  const openTasks = useMemo(
+    () =>
+      displayTasks.filter(
         (t) =>
           !t.is_done &&
           !hidden.has(t.id) &&
-          isPostponed(t) &&
-          !overrides.has(t.id),
-      )
-      // stack order: top = most recently postponed. postponed_at is the
-      // server-recorded postpone time — immune to later task edits that
-      // would reshuffle a naive updated_at sort
-      .sort(
-        (a, b) =>
-          b.postponed_at.localeCompare(a.postponed_at) || b.id - a.id,
-      )
-  }, [board, hidden, isPostponed, overrides])
+          !completing.has(t.id) &&
+          // a move override wins over the postponed flag (rescue in flight)
+          (overrides.has(t.id) || !isPostponed(t)),
+      ),
+    [displayTasks, hidden, completing, overrides, isPostponed],
+  )
 
-  const { visiblePostponedTasks, visibleDoneTasks } = useMemo(() => {
-    const filterBacklog = <T extends { description: string }>(
-      tasks: T[],
-      query: string,
-      expanded: boolean,
-    ): T[] => {
-      const q = query.trim().toLowerCase()
-      const filtered = q ? tasks.filter((t) => t.description.toLowerCase().includes(q)) : tasks
-      return q || expanded ? filtered : filtered.slice(0, DEFAULT_BACKLOG_LIMIT)
+  const postponedTasks = useMemo(
+    () =>
+      displayTasks
+        .filter(
+          (t) =>
+            !t.is_done &&
+            !hidden.has(t.id) &&
+            !completing.has(t.id) &&
+            isPostponed(t) &&
+            !overrides.has(t.id),
+        )
+        .sort(
+          (a, b) =>
+            b.postponed_at.localeCompare(a.postponed_at) || b.id - a.id,
+        ),
+    [displayTasks, hidden, completing, isPostponed, overrides],
+  )
+
+  const doneTasks = useMemo(
+    () =>
+      displayTasks
+        .filter(
+          (t) =>
+            (t.is_done === 1 || completing.has(t.id)) && !hidden.has(t.id),
+        )
+        .sort(
+          (a, b) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id,
+        ),
+    [displayTasks, completing, hidden],
+  )
+
+  const tasksByGroupId = useMemo(() => {
+    const map = new Map<number, BoardTask[]>()
+    for (const t of openTasks) {
+      const gid = effectiveGroup(t)
+      const list = map.get(gid)
+      if (list) list.push(t)
+      else map.set(gid, [t])
     }
-    return {
-      visiblePostponedTasks: filterBacklog(postponedTasks, postponedFilter, postponedExpanded),
-      visibleDoneTasks: filterBacklog(doneTasks, doneFilter, doneExpanded),
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id,
+      )
     }
-  }, [postponedTasks, postponedFilter, postponedExpanded, doneTasks, doneFilter, doneExpanded])
+    return map
+  }, [openTasks, effectiveGroup])
 
-  // ordered task ids per column key — powers shift-click ranges
-  const orderByKey = useMemo(() => {
-    const m = new Map<string, number[]>()
-    for (const { group, tasks } of columns)
-      m.set(String(group.id), tasks.map((t) => t.id))
-    m.set(DONE, visibleDoneTasks.map((t) => t.id))
-    m.set(POSTPONED, visiblePostponedTasks.map((t) => t.id))
-    return m
-  }, [columns, visibleDoneTasks, visiblePostponedTasks])
+  // Deduplicate legacy `done` group from pre-v2 DBs unless it still has open tasks
+  const railGroups: (RailGroupItem & { tasks: BoardTask[] })[] = useMemo(() => {
+    const items: (RailGroupItem & { tasks: BoardTask[] })[] = []
+    for (const g of allGroups) {
+      const tasks = tasksByGroupId.get(g.id) ?? []
+      if (g.name.toLowerCase() === DONE && tasks.length === 0) continue
+      items.push({ group: g, openCount: tasks.length, tasks })
+    }
+    return items
+  }, [allGroups, tasksByGroupId])
 
-  const updateEdgeFade = useCallback(() => {
-    const el = stripRef.current
-    if (!el) return
-    const left = el.scrollLeft > 4
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4
-    setEdgeFade((prev) =>
-      prev.left === left && prev.right === right ? prev : { left, right },
+  const allOpenCount = useMemo(
+    () => railGroups.reduce((sum, item) => sum + item.openCount, 0),
+    [railGroups],
+  )
+
+  const activeRailView: RailView = useMemo(() => {
+    if (
+      railView === RAIL_ALL ||
+      railView === RAIL_POSTPONED ||
+      railView === RAIL_DONE
+    ) {
+      return railView
+    }
+    if (!board) return RAIL_ALL
+    const targetName = railView.slice('group:'.length).toLowerCase()
+    const match = railGroups.find(
+      (item) => item.group.name.toLowerCase() === targetName,
     )
+    return match ? groupViewKey(match.group.name) : RAIL_ALL
+  }, [railView, board, railGroups])
+
+  const selectedGroupItem = useMemo(() => {
+    if (!activeRailView.startsWith('group:')) return null
+    const targetName = activeRailView.slice('group:'.length).toLowerCase()
+    return (
+      railGroups.find(
+        (item) => item.group.name.toLowerCase() === targetName,
+      ) ?? null
+    )
+  }, [activeRailView, railGroups])
+
+  const effectiveQuickAddGroup = useMemo(() => {
+    if (selectedGroupItem) return selectedGroupItem.group.name
+    const wanted = quickAddGroup.trim().toLowerCase()
+    const match = railGroups.find(
+      (item) => item.group.name.toLowerCase() === wanted,
+    )
+    if (match) return match.group.name
+    const todo = railGroups.find(
+      (item) => item.group.name.toLowerCase() === 'todo',
+    )
+    return todo?.group.name ?? railGroups[0]?.group.name ?? 'todo'
+  }, [selectedGroupItem, quickAddGroup, railGroups])
+
+  const selectRailView = useCallback((next: RailView) => {
+    setRailView(next)
+    writeStoredRailView(next)
+    setSelection(new Set())
+    setConfirmDelete(false)
+    setInlineAddGroupId(null)
+    setEditingTaskId(null)
+    lastClickedId.current = null
   }, [])
 
-  useEffect(() => {
-    updateEdgeFade()
-    const el = stripRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(updateEdgeFade)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [updateEdgeFade, columns.length, doneGroupId, board])
+  const handleQuickAddGroupChange = useCallback((groupName: string) => {
+    setQuickAddGroup(groupName)
+    writeStoredQuickAddGroup(groupName)
+  }, [])
+
+  const normalizedQuery = filterQuery.trim().toLowerCase()
+
+  const allOpenSections = useMemo(() => {
+    if (activeRailView !== RAIL_ALL) return []
+    return railGroups
+      .filter((item) => item.openCount > 0)
+      .map((item) => ({
+        group: item.group,
+        tasks: normalizedQuery
+          ? item.tasks.filter((t) =>
+              t.description.toLowerCase().includes(normalizedQuery),
+            )
+          : item.tasks,
+      }))
+      .filter((section) => section.tasks.length > 0)
+  }, [activeRailView, railGroups, normalizedQuery])
+
+  const singleGroupTasks = useMemo(() => {
+    if (!selectedGroupItem) return []
+    return normalizedQuery
+      ? selectedGroupItem.tasks.filter((t) =>
+          t.description.toLowerCase().includes(normalizedQuery),
+        )
+      : selectedGroupItem.tasks
+  }, [selectedGroupItem, normalizedQuery])
+
+  const { filteredPostponedTotal, visiblePostponedTasks } = useMemo(() => {
+    const filtered = normalizedQuery
+      ? postponedTasks.filter((t) =>
+          t.description.toLowerCase().includes(normalizedQuery),
+        )
+      : postponedTasks
+    return {
+      filteredPostponedTotal: filtered.length,
+      visiblePostponedTasks:
+        normalizedQuery || postponedExpanded
+          ? filtered
+          : filtered.slice(0, DEFAULT_BACKLOG_LIMIT),
+    }
+  }, [postponedTasks, normalizedQuery, postponedExpanded])
+
+  const { filteredDoneTotal, visibleDoneTasks } = useMemo(() => {
+    const filtered = normalizedQuery
+      ? doneTasks.filter((t) =>
+          t.description.toLowerCase().includes(normalizedQuery),
+        )
+      : doneTasks
+    return {
+      filteredDoneTotal: filtered.length,
+      visibleDoneTasks:
+        normalizedQuery || doneExpanded
+          ? filtered
+          : filtered.slice(0, DEFAULT_BACKLOG_LIMIT),
+    }
+  }, [doneTasks, normalizedQuery, doneExpanded])
+
+  // Flat ordered task IDs currently visible for Shift-click range selection
+  const visibleSelectableIds = useMemo(() => {
+    if (activeRailView === RAIL_ALL) {
+      const ids: number[] = []
+      for (const section of allOpenSections) {
+        if (collapsedGroups.has(section.group.id)) continue
+        for (const t of section.tasks) ids.push(t.id)
+      }
+      return ids
+    }
+    if (selectedGroupItem) return singleGroupTasks.map((t) => t.id)
+    if (activeRailView === RAIL_POSTPONED) {
+      return visiblePostponedTasks.map((t) => t.id)
+    }
+    return []
+  }, [
+    activeRailView,
+    allOpenSections,
+    collapsedGroups,
+    selectedGroupItem,
+    singleGroupTasks,
+    visiblePostponedTasks,
+  ])
 
   const clearSelection = useCallback(() => {
     setSelection(new Set())
     setConfirmDelete(false)
+    lastClickedId.current = null
   }, [])
 
-  const handleCardClick = useCallback(
-    (colKey: string, id: number, e: React.MouseEvent) => {
+  const handleRowClick = useCallback(
+    (id: number, e: React.MouseEvent) => {
       e.stopPropagation()
-      const order = orderByKey.get(colKey) ?? [id]
-      if (e.shiftKey && lastClicked.current?.colKey === colKey) {
-        const a = order.indexOf(lastClicked.current.id)
-        const b = order.indexOf(id)
+      if (e.shiftKey && lastClickedId.current !== null) {
+        const a = visibleSelectableIds.indexOf(lastClickedId.current)
+        const b = visibleSelectableIds.indexOf(id)
         if (a !== -1 && b !== -1) {
           const [lo, hi] = a < b ? [a, b] : [b, a]
-          setSelection(new Set(order.slice(lo, hi + 1)))
-          lastClicked.current = { id, colKey }
+          setSelection(new Set(visibleSelectableIds.slice(lo, hi + 1)))
+          lastClickedId.current = id
           return
         }
       }
@@ -301,28 +514,56 @@ export function BoardView({
       } else {
         setSelection(new Set([id]))
       }
-      lastClicked.current = { id, colKey }
+      lastClickedId.current = id
     },
-    [orderByKey],
+    [visibleSelectableIds],
   )
 
   const handleDragStart = useCallback(
     (id: number, e: React.DragEvent) => {
-      // dragging a card drags the whole selection; a lone unselected card
-      // selects itself first (standard kanban behavior)
       const ids = selection.has(id) ? [...selection] : [id]
       if (!selection.has(id)) setSelection(new Set([id]))
+      setDraggingIds(ids)
       e.dataTransfer.setData(DND_MIME, JSON.stringify(ids))
       e.dataTransfer.setData(MIME, String(ids[0]))
       e.dataTransfer.effectAllowed = 'move'
+
+      if (ids.length > 1) {
+        const badge = document.createElement('div')
+        badge.className =
+          'fixed -top-[9999px] -left-[9999px] z-[9999] rounded-md border border-blue/60 bg-panel px-2.5 py-1 text-xs font-semibold text-fg shadow-xl'
+        badge.textContent = `Moving ${ids.length} tasks`
+        document.body.appendChild(badge)
+        e.dataTransfer.setDragImage(badge, 12, 12)
+        requestAnimationFrame(() => badge.remove())
+      }
     },
     [selection],
   )
+
+  const handleDragEnd = useCallback(() => {
+    setDraggingIds([])
+    setDragOverKey(null)
+  }, [])
+
+  const handleDragOverTarget = useCallback(
+    (targetKey: string, e: React.DragEvent) => {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      setDragOverKey((prev) => (prev === targetKey ? prev : targetKey))
+    },
+    [],
+  )
+
+  const handleDragLeaveTarget = useCallback((targetKey: string) => {
+    setDragOverKey((prev) => (prev === targetKey ? null : prev))
+  }, [])
 
   const handleDrop = useCallback(
     async (targetKey: string, e: React.DragEvent) => {
       e.preventDefault()
       setDragOverKey(null)
+      setDraggingIds([])
       if (!board) return
       let ids: number[] = []
       try {
@@ -336,12 +577,15 @@ export function BoardView({
       ids = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0)
       const tasks = ids
         .map((id) => board.tasks.find((t) => t.id === id))
-        .filter((t): t is BoardTask => !!t && !t.is_done && !hidden.has(t.id))
+        .filter(
+          (t): t is BoardTask =>
+            !!t && !t.is_done && !hidden.has(t.id) && !completing.has(t.id),
+        )
       if (tasks.length === 0) return
       const errText = (err: unknown, fallback: string) =>
         `${err instanceof Error ? err.message : fallback} — change reverted`
 
-      if (targetKey === POSTPONED) {
+      if (targetKey === RAIL_POSTPONED) {
         const eligible = tasks.filter((t) => !isPostponed(t))
         if (eligible.length === 0) return
         const eligibleIds = eligible.map((t) => t.id)
@@ -349,32 +593,31 @@ export function BoardView({
         setPostponing((prev) => new Set([...prev, ...eligibleIds]))
         try {
           await api.postponeTasks(eligibleIds)
-          refreshBoard()
+          void refreshBoard()
         } catch (err) {
-          setPostponing((prev) => new Set([...prev].filter((id) => !eligibleIds.includes(id))))
+          setPostponing(
+            (prev) => new Set([...prev].filter((id) => !eligibleIds.includes(id))),
+          )
           setNotice({ text: errText(err, 'postpone failed'), tone: 'error' })
         }
         return
       }
 
-      if (targetKey === DONE) {
-        if (doneGroupId === null) return
+      if (targetKey === RAIL_DONE) {
         const movedIds = tasks.map((t) => t.id)
+        const includesActive =
+          activeTaskId !== null && movedIds.includes(activeTaskId)
         clearSelection()
-        setOverrides((m) => {
-          const next = new Map(m)
-          for (const id of movedIds) next.set(id, doneGroupId)
-          return next
-        })
+        setCompleting((prev) => new Set([...prev, ...movedIds]))
         try {
+          if (includesActive) await api.stopTimew()
           await api.tasksDone(movedIds)
-          refreshBoard()
+          void refreshBoard()
+          if (includesActive) refreshLive()
         } catch (err) {
-          setOverrides((m) => {
-            const next = new Map(m)
-            for (const id of movedIds) next.delete(id)
-            return next
-          })
+          setCompleting(
+            (prev) => new Set([...prev].filter((id) => !movedIds.includes(id))),
+          )
           setNotice({ text: errText(err, 'complete failed'), tone: 'error' })
         }
         return
@@ -383,21 +626,28 @@ export function BoardView({
       const targetGroupId = Number(targetKey)
       const group = allGroups.find((g) => g.id === targetGroupId)
       if (group === undefined) return
-      const eligible = tasks.filter((t) => effectiveGroup(t) !== targetGroupId)
+      // Postponed tasks are eligible even when dropped back onto their original group
+      const eligible = tasks.filter(
+        (t) => effectiveGroup(t) !== targetGroupId || isPostponed(t),
+      )
       if (eligible.length === 0) return
       const eligibleIds = eligible.map((t) => t.id)
-      const previous = new Map(eligible.map((t) => [t.id, overrides.get(t.id)] as const))
+      const rescuedIds = eligible.filter((t) => isPostponed(t)).map((t) => t.id)
+      const previous = new Map(
+        eligible.map((t) => [t.id, overrides.get(t.id)] as const),
+      )
       clearSelection()
       setOverrides((m) => {
         const next = new Map(m)
         for (const id of eligibleIds) next.set(id, targetGroupId)
         return next
       })
+      if (rescuedIds.length > 0) {
+        setUnpostponing((prev) => new Set([...prev, ...rescuedIds]))
+      }
       try {
-        // move_task also clears is_postponed → dropping a postponed card on
-        // a group column doubles as a rescue
         await api.moveTasks(eligibleIds, group.name)
-        refreshBoard()
+        void refreshBoard()
       } catch (err) {
         setOverrides((m) => {
           const next = new Map(m)
@@ -407,6 +657,11 @@ export function BoardView({
           }
           return next
         })
+        if (rescuedIds.length > 0) {
+          setUnpostponing(
+            (prev) => new Set([...prev].filter((id) => !rescuedIds.includes(id))),
+          )
+        }
         setNotice({ text: errText(err, 'move failed'), tone: 'error' })
       }
     },
@@ -414,12 +669,14 @@ export function BoardView({
       board,
       allGroups,
       hidden,
+      completing,
       isPostponed,
       effectiveGroup,
-      doneGroupId,
       overrides,
+      activeTaskId,
       clearSelection,
       refreshBoard,
+      refreshLive,
     ],
   )
 
@@ -437,7 +694,7 @@ export function BoardView({
     setHidden((prev) => new Set([...prev, ...ids]))
     try {
       await api.deleteTasks(ids)
-      refreshBoard()
+      void refreshBoard()
     } catch (err) {
       setHidden((prev) => new Set([...prev].filter((id) => !ids.includes(id))))
       setNotice({
@@ -458,9 +715,11 @@ export function BoardView({
     setPostponing((prev) => new Set([...prev, ...eligible]))
     try {
       await api.postponeTasks(eligible)
-      refreshBoard()
+      void refreshBoard()
     } catch (err) {
-      setPostponing((prev) => new Set([...prev].filter((id) => !eligible.includes(id))))
+      setPostponing(
+        (prev) => new Set([...prev].filter((id) => !eligible.includes(id))),
+      )
       setNotice({
         text: `${err instanceof Error ? err.message : 'postpone failed'} — change reverted`,
         tone: 'error',
@@ -484,9 +743,11 @@ export function BoardView({
     setUnpostponing((prev) => new Set([...prev, ...eligible]))
     try {
       await api.unpostponeTasks(eligible)
-      refreshBoard()
+      void refreshBoard()
     } catch (err) {
-      setUnpostponing((prev) => new Set([...prev].filter((id) => !eligible.includes(id))))
+      setUnpostponing(
+        (prev) => new Set([...prev].filter((id) => !eligible.includes(id))),
+      )
       setNotice({
         text: `${err instanceof Error ? err.message : 'rescue failed'} — change reverted`,
         tone: 'error',
@@ -495,21 +756,53 @@ export function BoardView({
   }, [board, selection, overrides, postponing, refreshBoard])
 
   const submitAdd = useCallback(
-    async (groupName: string, text: string) => {
+    async (groupName: string, text: string): Promise<boolean> => {
       const desc = text.trim()
-      if (!desc) return
+      if (!desc) return false
       try {
         await api.addTask(groupName, desc)
-        setAddingTo(null)
-        refreshBoard()
+        setInlineAddGroupId(null)
+        void refreshBoard()
+        return true
       } catch (err) {
         setNotice({
           text: err instanceof Error ? err.message : 'add failed',
           tone: 'error',
         })
+        return false
       }
     },
     [refreshBoard],
+  )
+
+  const commitTaskRename = useCallback(
+    async (task: BoardTask, nextTitle: string) => {
+      const trimmed = nextTitle.trim()
+      setEditingTaskId(null)
+      if (!trimmed || trimmed === task.description) return
+      const previous = titleOverrides.get(task.id)
+      setTitleOverrides((prev) => {
+        const next = new Map(prev)
+        next.set(task.id, trimmed)
+        return next
+      })
+      try {
+        await api.renameTask(task.id, trimmed)
+        void refreshBoard()
+      } catch (err) {
+        setTitleOverrides((prev) => {
+          const next = new Map(prev)
+          if (previous === undefined) next.delete(task.id)
+          else next.set(task.id, previous)
+          return next
+        })
+        setNotice({
+          text: `${err instanceof Error ? err.message : 'rename failed'} — change reverted`,
+          tone: 'error',
+        })
+      }
+    },
+    [titleOverrides, refreshBoard],
   )
 
   const openTaskMenu = useCallback(
@@ -543,8 +836,7 @@ export function BoardView({
         })
       } catch (err) {
         setNotice({
-          text:
-            err instanceof Error ? err.message : 'calendar save failed',
+          text: err instanceof Error ? err.message : 'calendar save failed',
           tone: 'error',
         })
       }
@@ -583,13 +875,8 @@ export function BoardView({
     async (task: BoardTask) => {
       if (busyTaskId !== null) return
       setBusyTaskId(task.id)
-      if (doneGroupId !== null) {
-        setOverrides((m) => {
-          const next = new Map(m)
-          next.set(task.id, doneGroupId)
-          return next
-        })
-      }
+      const wasPostponed = isPostponed(task)
+      setCompleting((prev) => new Set([...prev, task.id]))
       setSelection((prev) => {
         if (!prev.has(task.id)) return prev
         const next = new Set(prev)
@@ -600,17 +887,17 @@ export function BoardView({
         if (task.id === activeTaskId) {
           await api.stopTimew()
         }
-        await api.widgetTaskDone(task.id)
-        refreshBoard()
+        if (wasPostponed) {
+          await api.tasksDone([task.id])
+        } else {
+          await api.widgetTaskDone(task.id)
+        }
+        void refreshBoard()
         refreshLive()
       } catch (err) {
-        if (doneGroupId !== null) {
-          setOverrides((m) => {
-            const next = new Map(m)
-            next.delete(task.id)
-            return next
-          })
-        }
+        setCompleting(
+          (prev) => new Set([...prev].filter((id) => id !== task.id)),
+        )
         setNotice({
           text: `${err instanceof Error ? err.message : 'complete failed'} — change reverted`,
           tone: 'error',
@@ -619,291 +906,556 @@ export function BoardView({
         setBusyTaskId(null)
       }
     },
-    [busyTaskId, doneGroupId, activeTaskId, refreshBoard, refreshLive],
+    [busyTaskId, isPostponed, activeTaskId, refreshBoard, refreshLive],
   )
+
+  const postponeSingleTask = useCallback(
+    async (task: BoardTask) => {
+      if (busyTaskId !== null) return
+      setBusyTaskId(task.id)
+      setPostponing((prev) => new Set([...prev, task.id]))
+      setSelection((prev) => {
+        if (!prev.has(task.id)) return prev
+        const next = new Set(prev)
+        next.delete(task.id)
+        return next
+      })
+      try {
+        await api.postponeTasks([task.id])
+        void refreshBoard()
+      } catch (err) {
+        setPostponing(
+          (prev) => new Set([...prev].filter((id) => id !== task.id)),
+        )
+        setNotice({
+          text: `${err instanceof Error ? err.message : 'postpone failed'} — change reverted`,
+          tone: 'error',
+        })
+      } finally {
+        setBusyTaskId(null)
+      }
+    },
+    [busyTaskId, refreshBoard],
+  )
+
+  const restoreSingleTask = useCallback(
+    async (task: BoardTask) => {
+      if (busyTaskId !== null) return
+      setBusyTaskId(task.id)
+      setUnpostponing((prev) => new Set([...prev, task.id]))
+      setSelection((prev) => {
+        if (!prev.has(task.id)) return prev
+        const next = new Set(prev)
+        next.delete(task.id)
+        return next
+      })
+      try {
+        await api.unpostponeTasks([task.id])
+        void refreshBoard()
+      } catch (err) {
+        setUnpostponing(
+          (prev) => new Set([...prev].filter((id) => id !== task.id)),
+        )
+        setNotice({
+          text: `${err instanceof Error ? err.message : 'restore failed'} — change reverted`,
+          tone: 'error',
+        })
+      } finally {
+        setBusyTaskId(null)
+      }
+    },
+    [busyTaskId, refreshBoard],
+  )
+
+  const toggleSectionCollapsed = useCallback((groupId: number) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(groupId)) next.delete(groupId)
+      else next.add(groupId)
+      return next
+    })
+  }, [])
 
   if (!board) {
     return (
-      <Card className="!p-4">
-        <h2 className="mb-3 text-xs font-semibold tracking-widest text-dim uppercase">Board</h2>
-      <div className="mb-3 grid h-[24rem] grid-cols-1 items-stretch gap-3 overflow-hidden sm:grid-cols-2 lg:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-full rounded-lg border border-line bg-bg-deep/40 p-3">
-            <div className="mb-3 flex items-center gap-2">
-              <Skeleton className="h-2 w-2 rounded-full" />
-              <Skeleton className="h-3 w-20 rounded" />
-            </div>
-            <Skeleton className="h-4 w-full rounded" rows={3} gap="gap-2" />
+      <Card className="!p-0 overflow-hidden">
+        <div className="flex min-h-[420px] max-h-[68vh] flex-col overflow-hidden md:flex-row">
+          <div className="w-full shrink-0 border-b border-line/70 bg-bg-deep/40 p-3 md:w-52 md:border-r md:border-b-0">
+            <Skeleton className="mb-3 h-3 w-16 rounded" />
+            <Skeleton className="h-6 w-full rounded" rows={5} gap="gap-2" />
           </div>
-        ))}
-      </div>
+          <div className="flex-1 p-4">
+            <Skeleton className="mb-4 h-7 w-1/2 rounded" />
+            <Skeleton className="h-9 w-full rounded-lg" rows={5} gap="gap-2" />
+          </div>
+        </div>
       </Card>
     )
   }
 
+  const showQuickAdd =
+    activeRailView === RAIL_ALL || selectedGroupItem !== null
+  const railGroupModels = railGroups.map((item) => item.group)
+  const selectedIds = [...selection]
+  const hasSelectedOpen = selectedIds.some((id) =>
+    openTasks.some((t) => t.id === id),
+  )
+  const hasSelectedPostponed = selectedIds.some((id) =>
+    postponedTasks.some((t) => t.id === id),
+  )
+
+  const headerCount =
+    activeRailView === RAIL_ALL
+      ? allOpenCount
+      : selectedGroupItem
+        ? selectedGroupItem.openCount
+        : activeRailView === RAIL_POSTPONED
+          ? postponedTasks.length
+          : doneTasks.length
+
   return (
-    <Card className="!p-4">
-      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 className="shrink-0 text-xs font-semibold tracking-widest text-dim uppercase">
-          Board
-        </h2>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {allGroups.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => toggle(g.id)}
-              title={isVisible(g.id) ? 'hide group' : 'show group'}
-              className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs transition-all ${
-                isVisible(g.id)
-                  ? 'border-blue/40 bg-panel-hover text-fg'
-                  : 'border-line bg-bg-deep/50 text-dim hover:border-dim/70 hover:text-fg'
-              }`}
-            >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{
-                  backgroundColor: groupColor(g.name),
-                  opacity: isVisible(g.id) ? 1 : 0.65,
-                }}
-              />
-              {g.name}
-            </button>
-          ))}
-        </div>
-      </div>
+    <Card className="!p-0 overflow-hidden">
+      <div className="flex min-h-[420px] max-h-[78vh] flex-col overflow-hidden md:max-h-[68vh] md:flex-row">
+        <BoardSidebarRail
+          activeView={activeRailView}
+          onSelectView={selectRailView}
+          railGroups={railGroups}
+          allOpenCount={allOpenCount}
+          postponedCount={postponedTasks.length}
+          doneCount={doneTasks.length}
+          dragOverKey={dragOverKey}
+          isDragging={draggingIds.length > 0}
+          onDragOverTarget={handleDragOverTarget}
+          onDragLeaveTarget={handleDragLeaveTarget}
+          onDropTarget={(key, e) => void handleDrop(key, e)}
+        />
 
-      {selection.size > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-blue/40 bg-blue/10 px-3 py-1.5 text-xs">
-          <span className="font-semibold text-blue">{selection.size} selected</span>
-          <button
-            type="button"
-            onClick={postponeSelected}
-            title="move to the postponed column"
-            className="rounded-md border border-yellow/40 px-2 py-0.5 text-yellow transition-colors hover:bg-yellow/10"
-          >
-            ⏳ postpone
-          </button>
-          {[...selection].some((id) => postponedTasks.some((t) => t.id === id)) && (
-            <button
-              type="button"
-              onClick={unpostponeSelected}
-              title="rescue back into their original groups"
-              className="rounded-md border border-cyan/40 px-2 py-0.5 text-cyan transition-colors hover:bg-cyan/10"
-            >
-              ♻ rescue
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => (confirmDelete ? deleteSelected() : setConfirmDelete(true))}
-            title={confirmDelete ? 'click again to confirm' : 'delete selected tasks'}
-            className={`rounded-md px-2 py-0.5 transition-colors ${
-              confirmDelete
-                ? 'bg-red font-semibold text-bg'
-                : 'border border-red/40 text-red hover:bg-red/10'
-            }`}
-          >
-            🗑 {confirmDelete ? `delete ${selection.size}? click again` : 'delete'}
-          </button>
-          <button
-            type="button"
-            onClick={clearSelection}
-            title="clear selection (esc)"
-            className="ml-auto text-dim transition-colors hover:text-fg"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      <div className="relative">
         <div
-          ref={stripRef}
-          onScroll={updateEdgeFade}
-          className="board-strip flex h-[24rem] items-stretch gap-3 overflow-x-auto pb-2"
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
           onClick={clearSelection}
         >
-          {columns.map(({ group, tasks }) => (
-            <Column
-              key={group.id}
-              group={group}
-              tasks={tasks}
-              highlight={dragOverKey === String(group.id)}
-              onDragOver={(e) => {
-                e.preventDefault()
-                e.dataTransfer.dropEffect = 'move'
-                setDragOverKey(String(group.id))
-              }}
-              onDragLeave={() =>
-                setDragOverKey((k) => (k === String(group.id) ? null : k))
-              }
-              onDrop={(e) => handleDrop(String(group.id), e)}
-              onAddClick={() => setAddingTo(group.id)}
-              adding={addingTo === group.id}
-            >
-              {addingTo === group.id && (
-                <AddTaskInput
-                  onSubmit={(text) => submitAdd(group.name, text)}
-                  onCancel={() => setAddingTo(null)}
-                />
-              )}
-              {tasks.length === 0 && addingTo !== group.id && (
-                <p className="rounded-md border border-dashed border-line/80 px-2 py-3 text-center text-[11px] text-dim">
-                  drop cards here
-                </p>
-              )}
-              {tasks.map((t) => (
-                <TaskCard
-                  key={t.id}
-                  task={t}
-                  selected={selection.has(t.id)}
-                  isActive={t.id === activeTaskId}
-                  liveTracking={liveTracking}
-                  busy={busyTaskId === t.id}
-                  onTrack={() => void trackTask(group.name, t)}
-                  onComplete={() => void completeTask(t)}
-                  onClick={(e) => handleCardClick(String(group.id), t.id, e)}
-                  onContextMenu={(e) => openTaskMenu(t, e)}
-                  onDragStart={(e) => handleDragStart(t.id, e)}
-                />
-              ))}
-            </Column>
-          ))}
-
-          {/* postponed column — virtual: fed by is_postponed && !is_done;
-              dropping here postpones, dragging out rescues (move_task clears
-              the flag). Capped at 5 visible items by default with search + toggle. */}
-          <Column
-            group={{ id: -1, name: POSTPONED, position: -1 } as Group}
-            tasks={postponedTasks}
-            muted
-            highlight={dragOverKey === POSTPONED}
-            onDragOver={(e) => {
-              e.preventDefault()
-              e.dataTransfer.dropEffect = 'move'
-              setDragOverKey(POSTPONED)
-            }}
-            onDragLeave={() => setDragOverKey((k) => (k === POSTPONED ? null : k))}
-            onDrop={(e) => handleDrop(POSTPONED, e)}
-            header={
-              <div className="mb-2 flex items-center gap-2">
-                <span className="text-sm text-yellow">⏳</span>
-                <span className="truncate text-sm font-semibold">postponed</span>
-                <span className="ml-auto text-xs text-dim">{postponedTasks.length}</span>
-              </div>
-            }
+          {/* Sticky Workspace Header */}
+          <div
+            className="shrink-0 border-b border-line/60 bg-panel px-4 py-2.5"
+            onClick={(e) => e.stopPropagation()}
           >
-            {postponedTasks.length > 0 && (
-              <BacklogFilter
-                value={postponedFilter}
-                onChange={setPostponedFilter}
-                placeholder="filter postponed…"
-              />
-            )}
-            <ul className="scrollbar-stable min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
-              {postponedTasks.length === 0 ? (
-                <p className="rounded-md border border-dashed border-line/80 px-2 py-3 text-center text-[11px] text-dim">
-                  idle tasks land here — drag out to rescue
-                </p>
-              ) : visiblePostponedTasks.length === 0 ? (
-                <p className="px-2 py-3 text-center text-[11px] text-dim">
-                  no matches
-                </p>
-              ) : (
-                visiblePostponedTasks.map((t) => (
-                  <TaskCard
-                    key={t.id}
-                    task={t}
-                    selected={selection.has(t.id)}
-                    isActive={t.id === activeTaskId}
-                    onClick={(e) => handleCardClick(POSTPONED, t.id, e)}
-                    onContextMenu={(e) => openTaskMenu(t, e)}
-                    onDragStart={(e) => handleDragStart(t.id, e)}
-                  />
-                ))
-              )}
-            </ul>
-            {!postponedFilter.trim() && postponedTasks.length > DEFAULT_BACKLOG_LIMIT && (
-              <BacklogToggle
-                expanded={postponedExpanded}
-                total={postponedTasks.length}
-                onToggle={() => setPostponedExpanded((v) => !v)}
-              />
-            )}
-          </Column>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {activeRailView === RAIL_ALL && (
+                  <h2 className="text-sm font-semibold text-fg">All Open</h2>
+                )}
+                {selectedGroupItem && (
+                  <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-fg">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor: groupColor(
+                          selectedGroupItem.group.name,
+                        ),
+                      }}
+                    />
+                    <span className="truncate">
+                      {selectedGroupItem.group.name}
+                    </span>
+                  </h2>
+                )}
+                {activeRailView === RAIL_POSTPONED && (
+                  <h2 className="flex items-center gap-1.5 text-sm font-semibold text-fg">
+                    <span className="text-yellow">⏳</span>
+                    Postponed
+                  </h2>
+                )}
+                {activeRailView === RAIL_DONE && (
+                  <h2 className="flex items-center gap-1.5 text-sm font-semibold text-fg">
+                    <span className="text-green">✓</span>
+                    Done
+                  </h2>
+                )}
 
-          {/* done column — completes on drop; its cards don't drag; capped at 5 by default */}
-          {doneGroupId !== null && isVisible(doneGroupId) && (
-            <Column
-              group={allGroups.find((g) => g.id === doneGroupId)!}
-              tasks={doneTasks}
-              muted
-              highlight={dragOverKey === DONE}
-              onDragOver={(e) => {
-                e.preventDefault()
-                e.dataTransfer.dropEffect = 'move'
-                setDragOverKey(DONE)
-              }}
-              onDragLeave={() => setDragOverKey((k) => (k === DONE ? null : k))}
-              onDrop={(e) => handleDrop(DONE, e)}
-              header={
-                <div className="mb-2 flex items-center gap-2">
-                  <span className="text-sm font-semibold text-green">✓</span>
-                  <span className="truncate text-sm font-semibold text-dim">done</span>
-                  <span className="ml-auto text-xs text-dim">{doneTasks.length}</span>
-                </div>
-              }
-            >
-              {doneTasks.length > 0 && (
-                <BacklogFilter
-                  value={doneFilter}
-                  onChange={setDoneFilter}
-                  placeholder="filter done…"
+                <span className="rounded-full border border-line/70 bg-bg-deep/50 px-2 py-0.5 font-mono text-[11px] tabular-nums text-dim">
+                  {headerCount}
+                </span>
+
+                {selection.size > 1 && (
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    className="rounded-full border border-blue/40 bg-blue/10 px-2 py-0.5 text-[11px] font-medium text-blue transition-colors hover:bg-blue/20"
+                  >
+                    {selection.size} selected · Clear
+                  </button>
+                )}
+              </div>
+
+              <div className="relative w-full sm:w-56">
+                <input
+                  type="text"
+                  dir="auto"
+                  value={filterQuery}
+                  onChange={(e) => setFilterQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && filterQuery) {
+                      e.stopPropagation()
+                      setFilterQuery('')
+                    }
+                  }}
+                  placeholder="Filter tasks…"
+                  aria-label="Filter tasks"
+                  className="w-full rounded-md border border-line/70 bg-bg-deep/60 px-2.5 py-1 pr-6 text-xs text-fg placeholder:text-dim/80 focus:border-blue/70 focus:outline-none"
                 />
-              )}
-              <ul className="scrollbar-stable min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
-                {doneTasks.length === 0 ? (
-                  <p className="rounded-md border border-dashed border-line/80 px-2 py-3 text-center text-[11px] text-dim">
-                    drop completed tasks here
-                  </p>
-                ) : visibleDoneTasks.length === 0 ? (
-                  <p className="px-2 py-3 text-center text-[11px] text-dim">
-                    no matches
+                {filterQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterQuery('')}
+                    aria-label="Clear filter"
+                    className="absolute top-1/2 right-2 -translate-y-1/2 text-[11px] text-dim hover:text-fg"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {selection.size > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-blue/35 bg-blue/10 px-2.5 py-1 text-xs">
+                <span className="font-semibold text-blue">
+                  {selection.size} selected
+                </span>
+                {hasSelectedOpen && (
+                  <button
+                    type="button"
+                    onClick={() => void postponeSelected()}
+                    title="Move selected open tasks to Postponed"
+                    className="rounded border border-yellow/40 px-2 py-0.5 text-[11px] text-yellow transition-colors hover:bg-yellow/10"
+                  >
+                    ⏳ Postpone
+                  </button>
+                )}
+                {hasSelectedPostponed && (
+                  <button
+                    type="button"
+                    onClick={() => void unpostponeSelected()}
+                    title="Restore selected tasks back to their groups"
+                    className="rounded border border-cyan/40 px-2 py-0.5 text-[11px] text-cyan transition-colors hover:bg-cyan/10"
+                  >
+                    ↩ Restore
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    confirmDelete
+                      ? void deleteSelected()
+                      : setConfirmDelete(true)
+                  }
+                  title={
+                    confirmDelete
+                      ? 'Click again to confirm deletion'
+                      : 'Delete selected tasks'
+                  }
+                  className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+                    confirmDelete
+                      ? 'bg-red font-semibold text-bg'
+                      : 'border border-red/40 text-red hover:bg-red/10'
+                  }`}
+                >
+                  🗑{' '}
+                  {confirmDelete
+                    ? `Delete ${selection.size}? click again`
+                    : 'Delete'}
+                </button>
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  title="Clear selection (Esc)"
+                  className="ml-auto text-dim transition-colors hover:text-fg"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Inline Quick-Add Bar */}
+          {showQuickAdd && (
+            <div onClick={(e) => e.stopPropagation()}>
+              <QuickAddBar
+                groups={railGroupModels}
+                selectedGroup={effectiveQuickAddGroup}
+                lockedGroup={selectedGroupItem?.group.name}
+                onGroupChange={handleQuickAddGroupChange}
+                onAdd={submitAdd}
+              />
+            </div>
+          )}
+
+          {/* Workspace Body */}
+          <div className="scrollbar-stable min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            {activeRailView === RAIL_ALL && (
+              <>
+                {allOpenCount === 0 ? (
+                  <div className="flex h-full min-h-[180px] flex-col items-center justify-center text-center">
+                    <p className="text-xs text-dim">
+                      No open tasks yet — add one in the quick-add bar above.
+                    </p>
+                  </div>
+                ) : allOpenSections.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-dim">
+                    No tasks match “{filterQuery.trim()}”.
                   </p>
                 ) : (
-                  visibleDoneTasks.map((t) => (
-                    <li key={t.id} title={t.description} className="px-1 py-0.5">
-                      <p className="line-clamp-1 text-xs text-dim line-through">
-                        {t.description}
-                      </p>
-                    </li>
-                  ))
-                )}
-              </ul>
-              {!doneFilter.trim() && doneTasks.length > DEFAULT_BACKLOG_LIMIT && (
-                <BacklogToggle
-                  expanded={doneExpanded}
-                  total={doneTasks.length}
-                  onToggle={() => setDoneExpanded((v) => !v)}
-                />
-              )}
-            </Column>
-          )}
-        </div>
+                  <div className="space-y-4">
+                    {allOpenSections.map(({ group, tasks }) => {
+                      const isCollapsed = collapsedGroups.has(group.id)
+                      return (
+                        <section key={group.id}>
+                          <div className="mb-1.5 flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                toggleSectionCollapsed(group.id)
+                              }}
+                              aria-expanded={!isCollapsed}
+                              className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-xs font-semibold text-fg/90 transition-colors hover:bg-panel-hover"
+                            >
+                              <span className="text-[10px] text-dim">
+                                {isCollapsed ? '▸' : '▾'}
+                              </span>
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor: groupColor(group.name),
+                                }}
+                              />
+                              <span className="truncate">{group.name}</span>
+                              <span className="font-mono text-[11px] font-normal tabular-nums text-dim">
+                                · {tasks.length}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setCollapsedGroups((prev) => {
+                                  if (!prev.has(group.id)) return prev
+                                  const next = new Set(prev)
+                                  next.delete(group.id)
+                                  return next
+                                })
+                                setInlineAddGroupId(group.id)
+                              }}
+                              title={`Add a task to ${group.name}`}
+                              aria-label={`Add a task to ${group.name}`}
+                              className="rounded border border-line/70 px-1.5 text-xs leading-4 text-dim transition-colors hover:border-blue/60 hover:text-blue"
+                            >
+                              +
+                            </button>
+                          </div>
 
-        {edgeFade.left && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-8 rounded-l-lg bg-gradient-to-r from-panel via-panel/75 to-transparent"
-          />
-        )}
-        {edgeFade.right && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 rounded-r-lg bg-gradient-to-l from-panel via-panel/75 to-transparent"
-          />
-        )}
+                          {!isCollapsed && (
+                            <div className="space-y-1.5">
+                              {inlineAddGroupId === group.id && (
+                                <SectionQuickAddInput
+                                  groupName={group.name}
+                                  onSubmit={(text) =>
+                                    submitAdd(group.name, text)
+                                  }
+                                  onCancel={() => setInlineAddGroupId(null)}
+                                />
+                              )}
+                              {tasks.map((t) => (
+                                <BoardTaskRow
+                                  key={t.id}
+                                  task={t}
+                                  groupName={group.name}
+                                  showGroupDot
+                                  mode="open"
+                                  selected={selection.has(t.id)}
+                                  dragging={draggingIds.includes(t.id)}
+                                  editing={editingTaskId === t.id}
+                                  isActive={t.id === activeTaskId}
+                                  liveTracking={liveTracking}
+                                  busy={busyTaskId === t.id}
+                                  onStartEdit={() => setEditingTaskId(t.id)}
+                                  onCommitEdit={(title) =>
+                                    commitTaskRename(t, title)
+                                  }
+                                  onCancelEdit={() => setEditingTaskId(null)}
+                                  onTrack={() => void trackTask(group.name, t)}
+                                  onComplete={() => void completeTask(t)}
+                                  onPostpone={() =>
+                                    void postponeSingleTask(t)
+                                  }
+                                  onClick={(e) => handleRowClick(t.id, e)}
+                                  onContextMenu={(e) => openTaskMenu(t, e)}
+                                  onDragStart={(e) => handleDragStart(t.id, e)}
+                                  onDragEnd={handleDragEnd}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </section>
+                      )
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+
+            {selectedGroupItem && (
+              <>
+                {selectedGroupItem.openCount === 0 ? (
+                  <div className="flex h-full min-h-[180px] flex-col items-center justify-center text-center">
+                    <p className="text-xs text-dim">
+                      No open tasks in {selectedGroupItem.group.name} — add one
+                      above or drag a task here
+                    </p>
+                  </div>
+                ) : singleGroupTasks.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-dim">
+                    No tasks match “{filterQuery.trim()}”.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {singleGroupTasks.map((t) => (
+                      <BoardTaskRow
+                        key={t.id}
+                        task={t}
+                        groupName={selectedGroupItem.group.name}
+                        showGroupDot={Boolean(normalizedQuery)}
+                        mode="open"
+                        selected={selection.has(t.id)}
+                        dragging={draggingIds.includes(t.id)}
+                        editing={editingTaskId === t.id}
+                        isActive={t.id === activeTaskId}
+                        liveTracking={liveTracking}
+                        busy={busyTaskId === t.id}
+                        onStartEdit={() => setEditingTaskId(t.id)}
+                        onCommitEdit={(title) => commitTaskRename(t, title)}
+                        onCancelEdit={() => setEditingTaskId(null)}
+                        onTrack={() =>
+                          void trackTask(selectedGroupItem.group.name, t)
+                        }
+                        onComplete={() => void completeTask(t)}
+                        onPostpone={() => void postponeSingleTask(t)}
+                        onClick={(e) => handleRowClick(t.id, e)}
+                        onContextMenu={(e) => openTaskMenu(t, e)}
+                        onDragStart={(e) => handleDragStart(t.id, e)}
+                        onDragEnd={handleDragEnd}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeRailView === RAIL_POSTPONED && (
+              <>
+                {postponedTasks.length === 0 ? (
+                  <div className="flex h-full min-h-[180px] flex-col items-center justify-center text-center">
+                    <p className="text-xs text-dim">
+                      No postponed tasks — idle or shelved tasks appear here.
+                    </p>
+                  </div>
+                ) : visiblePostponedTasks.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-dim">
+                    No postponed tasks match “{filterQuery.trim()}”.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {visiblePostponedTasks.map((t) => {
+                      const gName = groupNameById.get(t.group_id) ?? 'todo'
+                      return (
+                        <BoardTaskRow
+                          key={t.id}
+                          task={t}
+                          groupName={gName}
+                          showGroupDot
+                          mode="postponed"
+                          selected={selection.has(t.id)}
+                          dragging={draggingIds.includes(t.id)}
+                          editing={editingTaskId === t.id}
+                          isActive={t.id === activeTaskId}
+                          busy={busyTaskId === t.id}
+                          onStartEdit={() => setEditingTaskId(t.id)}
+                          onCommitEdit={(title) => commitTaskRename(t, title)}
+                          onCancelEdit={() => setEditingTaskId(null)}
+                          onRestore={() => void restoreSingleTask(t)}
+                          onComplete={() => void completeTask(t)}
+                          onClick={(e) => handleRowClick(t.id, e)}
+                          onContextMenu={(e) => openTaskMenu(t, e)}
+                          onDragStart={(e) => handleDragStart(t.id, e)}
+                          onDragEnd={handleDragEnd}
+                        />
+                      )
+                    })}
+                    {!normalizedQuery &&
+                      filteredPostponedTotal > DEFAULT_BACKLOG_LIMIT && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setPostponedExpanded((v) => !v)
+                          }}
+                          className="mt-2 w-full rounded-md border border-line/70 bg-panel/60 px-3 py-1.5 text-xs font-medium text-dim transition-colors hover:border-blue/50 hover:text-fg"
+                        >
+                          {postponedExpanded
+                            ? 'Show less'
+                            : `Show all (${filteredPostponedTotal})`}
+                        </button>
+                      )}
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeRailView === RAIL_DONE && (
+              <>
+                {doneTasks.length === 0 ? (
+                  <div className="flex h-full min-h-[180px] flex-col items-center justify-center text-center">
+                    <p className="text-xs text-dim">No completed tasks yet.</p>
+                  </div>
+                ) : visibleDoneTasks.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-dim">
+                    No completed tasks match “{filterQuery.trim()}”.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {visibleDoneTasks.map((t) => (
+                      <DoneTaskRow
+                        key={t.id}
+                        task={t}
+                        groupName={groupNameById.get(t.group_id) ?? 'done'}
+                        showGroupDot
+                      />
+                    ))}
+                    {!normalizedQuery &&
+                      filteredDoneTotal > DEFAULT_BACKLOG_LIMIT && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setDoneExpanded((v) => !v)
+                          }}
+                          className="mt-2 w-full rounded-md border border-line/70 bg-panel/60 px-3 py-1.5 text-xs font-medium text-dim transition-colors hover:border-blue/50 hover:text-fg"
+                        >
+                          {doneExpanded
+                            ? 'Show less'
+                            : `Show all (${filteredDoneTotal})`}
+                        </button>
+                      )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="shrink-0 border-t border-line/40 bg-bg-deep/20 px-4 py-1.5 text-[11px] text-dim/85">
+            drag to sidebar to move · double-click to rename · right-click for
+            calendar · ctrl/shift-click multi-select
+          </div>
+        </div>
       </div>
 
       {taskMenu && (
@@ -926,8 +1478,7 @@ export function BoardView({
           key={calendarTask.task.id}
           task={calendarTask.task}
           groupName={
-            allGroups.find((group) => group.id === calendarTask.task.group_id)
-              ?.name ?? 'Calendar'
+            groupNameById.get(calendarTask.task.group_id) ?? 'Calendar'
           }
           anchor={calendarTask.anchor}
           onSave={saveTaskToCalendar}
@@ -952,285 +1503,53 @@ export function BoardView({
   )
 }
 
-function Column({
-  group,
-  tasks,
-  children,
-  muted = false,
-  highlight,
-  onDragOver,
-  onDragLeave,
-  onDrop,
-  header,
-  onAddClick,
-  adding = false,
-}: {
-  group: Group
-  tasks: unknown[]
-  children?: React.ReactNode
-  muted?: boolean
-  highlight: boolean
-  onDragOver: (e: React.DragEvent) => void
-  onDragLeave: () => void
-  onDrop: (e: React.DragEvent) => void
-  /** replaces the default group header (used by the virtual postponed column) */
-  header?: React.ReactNode
-  /** show a + button in the header to add a task to this group */
-  onAddClick?: () => void
-  /** an add-input is currently open in this column */
-  adding?: boolean
-}) {
-  return (
-    <div
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-      className={`flex w-60 shrink-0 flex-col self-stretch rounded-lg border p-3 transition-colors ${
-        highlight
-          ? 'border-blue bg-blue/10'
-          : muted
-            ? 'border-line bg-bg-deep/40'
-            : 'border-line bg-bg-deep/60'
-      }`}
-    >
-      {header !== undefined ? (
-        header
-      ) : (
-        !muted && (
-          <div className="mb-2 flex items-center gap-2">
-            <span
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: groupColor(group.name) }}
-            />
-            <span className="truncate text-sm font-semibold">{group.name}</span>
-            {onAddClick !== undefined && !adding && (
-              <button
-                type="button"
-                onClick={onAddClick}
-                title="add a task to this group"
-                className="rounded border border-line/70 px-1.5 text-xs leading-5 text-dim transition-colors hover:border-blue/60 hover:text-blue"
-              >
-                +
-              </button>
-            )}
-            <span className="ml-auto text-xs text-dim">{tasks.length}</span>
-          </div>
-        )
-      )}
-      {muted ? (
-        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-      ) : (
-        <ul className="scrollbar-stable min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">{children}</ul>
-      )}
-    </div>
-  )
-}
-
-function BacklogFilter({
-  value,
-  onChange,
-  placeholder,
-}: {
-  value: string
-  onChange: (next: string) => void
-  placeholder: string
-}) {
-  return (
-    <div
-      className="relative mb-2 shrink-0"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && value) {
-            e.stopPropagation()
-            onChange('')
-          }
-        }}
-        placeholder={placeholder}
-        className="w-full rounded border border-line/70 bg-panel px-2 py-1 pr-6 text-[11px] text-fg placeholder:text-dim/80 focus:border-blue/70 focus:outline-none"
-      />
-      {value && (
-        <button
-          type="button"
-          onClick={() => onChange('')}
-          aria-label="Clear filter"
-          className="absolute top-1/2 right-1.5 -translate-y-1/2 text-[10px] text-dim hover:text-fg"
-        >
-          ✕
-        </button>
-      )}
-    </div>
-  )
-}
-
-function BacklogToggle({
-  expanded,
-  total,
-  onToggle,
-}: {
-  expanded: boolean
-  total: number
-  onToggle: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation()
-        onToggle()
-      }}
-      className="mt-2 shrink-0 rounded border border-line/70 bg-panel/60 px-2 py-1 text-[11px] font-medium text-dim transition-colors hover:border-blue/50 hover:text-fg"
-    >
-      {expanded ? 'Show less' : `Show all (${total})`}
-    </button>
-  )
-}
-
-function TaskCard({
-  task,
-  selected,
-  isActive = false,
-  liveTracking = false,
-  busy = false,
-  onTrack,
-  onComplete,
-  onClick,
-  onContextMenu,
-  onDragStart,
-}: {
-  task: BoardTask
-  selected: boolean
-  isActive?: boolean
-  liveTracking?: boolean
-  busy?: boolean
-  onTrack?: () => void
-  onComplete?: () => void
-  onClick: (e: React.MouseEvent) => void
-  onContextMenu: (e: React.MouseEvent) => void
-  onDragStart: (e: React.DragEvent) => void
-}) {
-  return (
-    <div
-      draggable
-      onDragStart={onDragStart}
-      onClick={onClick}
-      onContextMenu={onContextMenu}
-      title={`${task.description}\n#id ${task.id} — click to select · ctrl/cmd-click to multi-select · drag to move · right-click for calendar`}
-      className={`group relative cursor-grab rounded-md border px-2.5 py-1.5 transition-colors select-none active:cursor-grabbing ${
-        isActive
-          ? 'border-green/60 bg-green/[0.08]'
-          : selected
-            ? 'border-blue bg-blue/15'
-            : 'border-line/60 bg-panel hover:border-dim/50 hover:bg-panel-hover/60'
-      }`}
-    >
-      {(onTrack || onComplete) && (
-        <div
-          className="absolute top-1 right-1 z-10 flex items-center gap-0.5 rounded border border-line/70 bg-panel/95 p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-within:opacity-100"
-          onClick={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {onTrack && !isActive && (
-            <button
-              type="button"
-              draggable={false}
-              disabled={busy}
-              onDragStart={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-              }}
-              onClick={(e) => {
-                e.stopPropagation()
-                onTrack()
-              }}
-              title={
-                liveTracking
-                  ? 'Switch tracking to this task'
-                  : 'Start tracking this task'
-              }
-              aria-label={
-                liveTracking
-                  ? `Switch tracking to ${task.description}`
-                  : `Start tracking ${task.description}`
-              }
-              className="flex h-5 w-5 items-center justify-center rounded text-[10px] text-cyan transition-colors hover:bg-cyan/15 disabled:opacity-50"
-            >
-              ▶
-            </button>
-          )}
-          {onComplete && (
-            <button
-              type="button"
-              draggable={false}
-              disabled={busy}
-              onDragStart={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-              }}
-              onClick={(e) => {
-                e.stopPropagation()
-                onComplete()
-              }}
-              title="Mark task done"
-              aria-label={`Mark ${task.description} done`}
-              className="flex h-5 w-5 items-center justify-center rounded text-[11px] font-semibold text-green transition-colors hover:bg-green/15 disabled:opacity-50"
-            >
-              ✓
-            </button>
-          )}
-        </div>
-      )}
-      <p className="flex items-start gap-1.5 text-xs leading-snug text-fg/90">
-        {isActive && (
-          <span
-            className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-green shadow-[0_0_6px_rgba(158,206,106,0.75)]"
-            title="Currently tracking"
-          />
-        )}
-        <span className="line-clamp-2 min-w-0 flex-1">{task.description}</span>
-      </p>
-      {(task.today_seconds > 0 || task.total_seconds > 0) && (
-        <p className="mt-1 flex gap-2 font-mono text-[10px] tabular-nums">
-          {task.today_seconds > 0 && (
-            <span className="text-cyan">{formatDuration(task.today_seconds)} today</span>
-          )}
-          {task.total_seconds > 0 && (
-            <span className="text-dim">Σ {formatDuration(task.total_seconds)}</span>
-          )}
-        </p>
-      )}
-    </div>
-  )
-}
-
-function AddTaskInput({
+function SectionQuickAddInput({
+  groupName,
   onSubmit,
   onCancel,
 }: {
-  onSubmit: (text: string) => void
+  groupName: string
+  onSubmit: (text: string) => Promise<boolean>
   onCancel: () => void
 }) {
   const [text, setText] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const submit = async () => {
+    const trimmed = text.trim()
+    if (!trimmed || saving) return
+    setSaving(true)
+    try {
+      const ok = await onSubmit(trimmed)
+      if (ok) setText('')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
-    <li>
-      <input
-        autoFocus
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && text.trim()) onSubmit(text)
-          if (e.key === 'Escape') onCancel()
-        }}
-        onBlur={onCancel}
-        onClick={(e) => e.stopPropagation()}
-        placeholder="new task — enter to add"
-        className="w-full rounded-md border border-blue/50 bg-panel px-2.5 py-1.5 text-xs text-fg placeholder:text-dim/80 focus:outline-none"
-      />
-    </li>
+    <input
+      autoFocus
+      dir="auto"
+      disabled={saving}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && text.trim()) {
+          e.preventDefault()
+          void submit()
+        }
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          onCancel()
+        }
+      }}
+      onBlur={() => {
+        if (!text.trim()) onCancel()
+      }}
+      onClick={(e) => e.stopPropagation()}
+      placeholder={`Add a task to ${groupName} — Enter to add`}
+      className="w-full rounded-lg border border-blue/55 bg-panel px-3 py-2 text-xs text-fg placeholder:text-dim/80 focus:outline-none"
+    />
   )
 }

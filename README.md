@@ -96,7 +96,7 @@ rehoboam-app --serve    # headless HTTP API + web UI + 1 Hz exporter
 
 | Path | Contents |
 |---|---|
-| `~/.config/rehoboam/rehoboam.db` | Tasks, groups, `time_entries`, calendar document, postpone timestamps (schema `v3`) |
+| `~/.config/rehoboam/rehoboam.db` | Tasks, groups, `time_entries`, calendar document, postpone timestamps (schema `v4`) |
 | `~/.config/rehoboam/habits.db` | Habits and daily completions |
 | `~/.config/rehoboam/config` | `KEY=VALUE` settings (`POSTPONE_HOURS`, `LIFELINE_MINUTES`, `HIDDEN_GROUPS`, `REHOBOAM_QUOTE_URL`, `REHOBOAM_PORT`, `REHOBOAM_DB_PATH`) |
 

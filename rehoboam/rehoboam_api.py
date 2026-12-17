@@ -360,6 +360,10 @@ class GroupMove(BaseModel):
     group_name: str
 
 
+class GroupVisibilityUpdate(BaseModel):
+    is_hidden: bool
+
+
 def _push_widget_snapshot() -> None:
     """Instant refresh after a mutation; publish_snapshot swallows its own errors."""
     rehoboam_exporter.publish_snapshot()
@@ -391,6 +395,13 @@ def complete_task(task_id: int) -> dict:
     rehoboam_db.mark_task_done(task_id)
     _push_widget_snapshot()
     return {"ok": True, "task_id": task_id}
+
+
+@app.patch("/api/groups/{group_id}/visibility")
+def update_group_visibility(group_id: int, body: GroupVisibilityUpdate) -> dict:
+    if not rehoboam_db.set_group_board_hidden(group_id, body.is_hidden):
+        raise HTTPException(status_code=404, detail=f"group {group_id} not found")
+    return {"ok": True, "group_id": group_id, "is_hidden": body.is_hidden}
 
 
 # ---------------------------------------------------------------------------
@@ -725,7 +736,7 @@ def get_board() -> dict:
     postpone_ts = _load_postpone_times()
     with _db() as conn:
         groups = conn.execute(
-            "SELECT id, name, position FROM groups ORDER BY position ASC, id ASC"
+            "SELECT id, name, position, is_board_hidden FROM groups ORDER BY position ASC, id ASC"
         ).fetchall()
         rows = conn.execute(
             """
@@ -739,7 +750,15 @@ def get_board() -> dict:
             """
         ).fetchall()
     return {
-        "groups": [dict(g) for g in groups],
+        "groups": [
+            {
+                "id": g["id"],
+                "name": g["name"],
+                "position": g["position"],
+                "is_hidden": bool(g["is_board_hidden"]),
+            }
+            for g in groups
+        ],
         "tasks": [
             {
                 **dict(r),

@@ -76,7 +76,18 @@ export const api = {
     request<{ ok: boolean }>(`/api/widget/tasks/${taskId}/done`, {
       method: 'POST',
     }),
+  renameTask: (taskId: number, title: string) => {
+    const qs = new URLSearchParams({ title }).toString()
+    return request<{ ok: boolean }>(`/api/widget/tasks/${taskId}/title?${qs}`, {
+      method: 'POST',
+    })
+  },
   board: () => get<Board>('/api/board'),
+  setGroupVisibility: (groupId: number, isHidden: boolean) =>
+    patch<{ ok: boolean; group_id: number; is_hidden: boolean }>(
+      `/api/groups/${groupId}/visibility`,
+      { is_hidden: isHidden },
+    ),
   history: (days: number) => get<History>(`/api/history?days=${days}`),
   day: (date: string) => get<DayDetail>(`/api/day?date=${date}`),
   deleteDayTracked: (date: string, taskId: number) =>

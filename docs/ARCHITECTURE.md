@@ -47,7 +47,7 @@ flowchart LR
 | Launcher & port guard | `rehoboam_app.py` | Mode dispatch (`--serve`, `--window`, `--tray`, `--no-exporter`), attaches `--window` to an existing daemon on port `8321` |
 | Desktop shell | `rehoboam/rehoboam_window.py` | `QWebEngineView` window + `QSystemTrayIcon`, Wayland app id (`rehoboam`), minimize-to-tray behavior, browser fallback when Qt is unavailable |
 | HTTP API | `rehoboam/rehoboam_api.py` | REST endpoints for board, live tracking, calendar, habits, day/history reports, widget state/actions, and serves `rehoboam/static/` |
-| Storage engine | `rehoboam/rehoboam_db.py` | WAL SQLite connections, `user_version` migrations (`v1`→`v3`), task/group CRUD, dead-man baseline math, Timewarrior interval import |
+| Storage engine | `rehoboam/rehoboam_db.py` | WAL SQLite connections, `user_version` migrations (`v1`→`v4`), task/group CRUD, dead-man baseline math, Timewarrior interval import |
 | 1 Hz exporter | `rehoboam/rehoboam_exporter.py` | Single-instance `flock`, live elapsed calculations, dead-man switch evaluation, periodic interval sync every `30` ticks (`IMPORT_EVERY_TICKS`) |
 | Config & CLI bridge | `rehoboam/rehoboam_config.py` | Atomic `KEY=VALUE` rewrites for `~/.config/rehoboam/config` and CLI verbs |
 
@@ -55,9 +55,9 @@ flowchart LR
 
 ## Databases
 
-### `rehoboam.db` (`PRAGMA user_version = 3`)
+### `rehoboam.db` (`PRAGMA user_version = 4`)
 
-- **`groups`**: `(id, name UNIQUE COLLATE NOCASE, position)`
+- **`groups`**: `(id, name UNIQUE COLLATE NOCASE, position, is_board_hidden)`
 - **`tasks`**: `(id, group_id FK→groups ON DELETE CASCADE, description, is_done, is_postponed, position, created_at, updated_at)`
 - **`time_entries`**: `(id, task_id FK→tasks ON DELETE SET NULL, start UNIQUE, end, duration_seconds)` — strict UTC timestamps deduplicated by `start` to avoid midnight split double-counts.
 - **`calendar_document`**: `(id CHECK(id=1), payload JSON, updated_at)` — blocks, saved schemas, countdown timers, and daily quote cache.

@@ -236,6 +236,22 @@ def init_db():
         finally:
             conn.close()
 
+    if user_version <= 3:
+        # v4 — persist web Kanban board group visibility in the DB rather than
+        # browser localStorage (which does not survive QtWebEngine restarts).
+        conn = get_db_connection()
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(groups)").fetchall()}
+            if "is_board_hidden" not in cols:
+                conn.execute(
+                    "ALTER TABLE groups ADD COLUMN is_board_hidden INTEGER NOT NULL DEFAULT 0"
+                )
+            conn.execute("PRAGMA user_version = 4")
+            conn.commit()
+            user_version = 4
+        finally:
+            conn.close()
+
     ensure_default_groups()
     _INITIALIZED = True
 
@@ -539,6 +555,21 @@ def delete_group(group_id: int):
     with get_db_connection() as conn:
         conn.execute("DELETE FROM groups WHERE id = ?", (group_id,))
         conn.commit()
+
+
+def set_group_board_hidden(group_id: int, hidden: bool) -> bool:
+    """Persists whether *group_id* is hidden on the Kanban board.
+
+    Returns False when no group with *group_id* exists.
+    """
+    init_db()
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            "UPDATE groups SET is_board_hidden = ? WHERE id = ?",
+            (1 if hidden else 0, group_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
 
 
 def unpostpone_task(task_id: int):

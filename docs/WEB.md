@@ -40,7 +40,7 @@ Shared Chrome (`TopBar.tsx`):
 
 ### 2. Overview (`App.tsx` + `components/`)
 - **Top Strip:** Compact `TrackingCard` (`NOW TRACKING` hero with **Stop** and **Finish Task** controls) paired beside `TodayPanel` (`Today by group` donut with centered live `TODAY TOTAL` `HH:MM` + `Top tasks today` list).
-- **Kanban Board (`BoardView.tsx`):** Placed immediately above the fold at `1440×900`. Supports hover `▶` (start/switch tracking) and `✓` (mark done) actions without disturbing selection or drag-and-drop, multi-select (`click`, `Ctrl/Cmd+click`, `Shift+click`), right-click context calendar scheduling, horizontal overflow scroll-fade overlays, and capped `postponed`/`done` backlogs (`5` items by default + inline search + `Show all (N)` toggle).
+- **Kanban Board (`BoardView.tsx` + `components/board/`):** Master–detail sidebar group rail (`All Open`, active groups with tabular counts, `Postponed`, and `Done`) paired with a sticky-header task workspace, inline quick-add bar, live filter, hover `▶` / `✎` / `✓` / `⏳` / `↩` actions, inline title rename, multi-select (`click`, `Ctrl/Cmd+click`, `Shift+click`), drag-to-rail moves, right-click context calendar scheduling, and capped `Postponed`/`Done` views (`20` items by default + `Show all (N)` toggle).
 - **Analytics:** `HistoryChart` (`7d` / `14d` / `30d` rounded-top Recharts `BarChart` with round snapped Y-axis ticks and zero-minute flat baseline), `Heatmap` (18-week Saturday-start contribution grid), and `DayTimeline` (per-day tracked horizontal bars showing `Xm Ys` under 10 minutes + inline duration edit/delete + completed list).
 
 ### 3. Habits (`pages/Habits.tsx` + `components/habits/`)
@@ -95,7 +95,6 @@ rehoboam/web/src/
 │   ├── useDashboardTab.ts   Persisted active/startup tab state
 │   ├── useFloatingPosition.ts Floating popover clamping
 │   ├── usePolling.ts        Interval fetch hook with manual refresh()
-│   ├── useVisibleGroups.ts  Board group filter chip state
 │   └── useWeekArrowNavigation.ts Shared ArrowLeft/ArrowRight week navigation hook
 ├── lib/
 │   ├── calendar.ts          sat-fri week math, Jalali formatting, block overlap layout, countdowns
@@ -105,7 +104,8 @@ rehoboam/web/src/
 │   ├── TopBar.tsx           Global header tabs, countdown rings, live-tracking pupil, settings
 │   ├── TrackingCard.tsx     Active session card + Stop / Finish Task actions
 │   ├── TodayPanel.tsx       Donut ring with centered TODAY TOTAL + Top tasks today
-│   ├── BoardView.tsx        Kanban board, quick actions, selection bar, backlog filters
+│   ├── BoardView.tsx        Master-detail Kanban board, batch actions, search, D&D
+│   ├── board/               BoardSidebarRail, BoardTaskRow, QuickAddBar
 │   ├── HistoryChart.tsx     Daily bar chart with round Y-axis ticks
 │   ├── Heatmap.tsx          18-week contribution grid
 │   ├── DayTimeline.tsx      Per-day tracked bars & inline editing

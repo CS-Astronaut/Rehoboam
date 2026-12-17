@@ -6,7 +6,7 @@ interface PollResult<T> {
   /** Date.now() at which `data` was fetched */
   fetchedAt: number | null
   /** Triggers an immediate refetch (does not reset the interval). */
-  refresh: () => void
+  refresh: () => Promise<boolean>
 }
 
 /**
@@ -25,37 +25,48 @@ export function usePolling<T>(
   const [fetchedAt, setFetchedAt] = useState<number | null>(null)
 
   const tickRef = useRef(0)
-  const wakeRef = useRef<(() => void) | null>(null)
+  const wakeRef = useRef<(() => Promise<boolean>) | null>(null)
 
   useEffect(() => {
     let alive = true
     let timer: ReturnType<typeof setTimeout>
+    let reqSeq = 0
     const myTick = ++tickRef.current
 
-    const run = () => {
-      if (!alive || tickRef.current !== myTick) return
-      fetcher()
+    const run = (): Promise<boolean> => {
+      if (!alive || tickRef.current !== myTick) return Promise.resolve(false)
+      const myReq = ++reqSeq
+      return fetcher()
         .then((result) => {
-          if (!alive || tickRef.current !== myTick) return
+          if (!alive || tickRef.current !== myTick || reqSeq !== myReq) {
+            return false
+          }
           setData(result)
           setError(null)
           setFetchedAt(Date.now())
+          return true
         })
         .catch((e: unknown) => {
-          if (!alive || tickRef.current !== myTick) return
+          if (!alive || tickRef.current !== myTick || reqSeq !== myReq) {
+            return false
+          }
           setError(e instanceof Error ? e.message : String(e))
+          return false
         })
         .finally(() => {
-          timer = setTimeout(run, intervalMs)
+          if (!alive || tickRef.current !== myTick || reqSeq !== myReq) return
+          timer = setTimeout(() => {
+            void run()
+          }, intervalMs)
         })
     }
 
     wakeRef.current = () => {
       clearTimeout(timer)
-      run()
+      return run()
     }
 
-    run()
+    void run()
     return () => {
       alive = false
       clearTimeout(timer)
@@ -64,9 +75,10 @@ export function usePolling<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intervalMs, ...deps])
 
-  const refresh = useCallback(() => {
-    wakeRef.current?.()
-  }, [])
+  const refresh = useCallback(
+    () => (wakeRef.current ? wakeRef.current() : Promise.resolve(false)),
+    [],
+  )
 
   return { data, error, fetchedAt, refresh }
 }

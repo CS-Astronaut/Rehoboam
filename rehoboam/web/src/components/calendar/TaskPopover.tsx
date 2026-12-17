@@ -82,7 +82,7 @@ export function TaskPopover({
     (group) => group.name.toLowerCase() !== 'done',
   )
   if (groupName && !options.some((group) => group.name === groupName)) {
-    options.unshift({ id: -1, name: groupName, position: -1 })
+    options.unshift({ id: -1, name: groupName, position: -1, is_hidden: false })
   }
 
   const submit = async () => {

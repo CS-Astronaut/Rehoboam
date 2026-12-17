@@ -21,6 +21,7 @@ export interface Group {
   id: number
   name: string
   position: number
+  is_hidden: boolean
 }
 
 export interface BoardTask {
