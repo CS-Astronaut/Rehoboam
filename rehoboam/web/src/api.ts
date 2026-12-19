@@ -7,6 +7,9 @@ import type {
   CalendarBlockInput,
   CalendarBlockUpdateInput,
   CalendarData,
+  CalendarDayNote,
+  CalendarDayNoteInput,
+  CalendarDayNoteUpdateInput,
   CalendarMeta,
   CalendarSchema,
   CalendarSchemaSaveInput,
@@ -140,6 +143,12 @@ export const api = {
     put<{ timer: CalendarTimer }>(`/api/calendar/timers/${id}`, timer),
   deleteCalendarTimer: (id: string) =>
     del<{ ok: boolean }>(`/api/calendar/timers/${id}`),
+  createCalendarNote: (note: CalendarDayNoteInput) =>
+    post<{ note: CalendarDayNote }>('/api/calendar/notes', note),
+  updateCalendarNote: (id: string, note: CalendarDayNoteUpdateInput) =>
+    patch<{ note: CalendarDayNote }>(`/api/calendar/notes/${id}`, note),
+  deleteCalendarNote: (id: string) =>
+    del<{ ok: boolean; deleted: string }>(`/api/calendar/notes/${id}`),
 
   // Habits
   habits: () => get<Habit[]>('/api/habits'),

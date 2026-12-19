@@ -30,7 +30,7 @@ def test_fresh_db_migrates_to_v4_with_visible_groups(board_env):
     with sqlite3.connect(board_env) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         cols = {r[1] for r in conn.execute("PRAGMA table_info(groups)").fetchall()}
-    assert version == 4
+    assert version >= 4
     assert "is_board_hidden" in cols
 
     client = TestClient(rehoboam_api.app)
@@ -88,7 +88,7 @@ def test_v3_db_migrates_without_losing_groups_or_tasks(tmp_path, monkeypatch):
     rehoboam_db.init_db()
 
     with sqlite3.connect(db_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] >= 4
 
     monkeypatch.setattr(rehoboam_exporter, "LAST_SNAPSHOT", None)
     monkeypatch.setattr(rehoboam_exporter, "read_timew_export", lambda: [])

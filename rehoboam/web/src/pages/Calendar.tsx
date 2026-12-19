@@ -28,9 +28,12 @@ import {
 import { dateToKey, groupColor, shiftDayKey } from '../lib/format'
 import type {
   CalendarBlock,
+  CalendarDayNote,
+  CalendarDayNoteColor,
   CalendarSchema,
 } from '../types'
 import { CalendarContextMenu } from '../components/calendar/CalendarContextMenu'
+import { DayNotePopover } from '../components/calendar/DayNotePopover'
 import {
   TaskPopover,
   type TaskDraft,
@@ -49,6 +52,10 @@ const GUTTER_PX = CALENDAR_GUTTER_PX
 type EditorState =
   | { kind: 'create'; draft: TaskDraft; anchor: FloatingPoint }
   | { kind: 'edit'; block: CalendarBlock; anchor: FloatingPoint }
+
+type NoteEditorState =
+  | { kind: 'create'; date: string; anchor: FloatingPoint }
+  | { kind: 'edit'; note: CalendarDayNote; anchor: FloatingPoint }
 
 interface ContextState {
   x: number
@@ -120,9 +127,11 @@ export function Calendar() {
   const board = usePolling(api.board, BOARD_MS)
 
   const [blocks, setBlocks] = useState<CalendarBlock[]>([])
+  const [dayNotes, setDayNotes] = useState<CalendarDayNote[]>([])
   const [schemas, setSchemas] = useState<CalendarSchema[]>([])
 
   const [editor, setEditor] = useState<EditorState | null>(null)
+  const [noteEditor, setNoteEditor] = useState<NoteEditorState | null>(null)
   const [context, setContext] = useState<ContextState | null>(null)
   const [schemaModalOpen, setSchemaModalOpen] = useState(false)
   const [draft, setDraft] = useState<TaskDraft | null>(null)
@@ -150,6 +159,7 @@ export function Calendar() {
   useEffect(() => {
     if (!calendar.data) return
     setBlocks(calendar.data.blocks)
+    setDayNotes(calendar.data.day_notes ?? [])
     setSchemas(calendar.data.schemas)
   }, [calendar.data])
 
@@ -179,12 +189,13 @@ export function Calendar() {
   const isArrowNavBlocked = useCallback(
     () =>
       editor !== null ||
+      noteEditor !== null ||
       context !== null ||
       schemaModalOpen ||
       createDragRef.current !== null ||
       moveDragRef.current !== null ||
       resizeDragRef.current !== null,
-    [editor, context, schemaModalOpen],
+    [editor, noteEditor, context, schemaModalOpen],
   )
   const stepPrevWeek = useCallback(() => setWeekStart((c) => shiftDayKey(c, -7)), [])
   const stepNextWeek = useCallback(() => setWeekStart((c) => shiftDayKey(c, 7)), [])
@@ -616,6 +627,62 @@ export function Calendar() {
     }
   }
 
+  const saveDayNote = async (values: {
+    text: string
+    color: CalendarDayNoteColor
+  }) => {
+    if (!noteEditor) return
+    try {
+      if (noteEditor.kind === 'edit') {
+        const response = await api.updateCalendarNote(noteEditor.note.id, {
+          text: values.text,
+          color: values.color,
+        })
+        setDayNotes((current) =>
+          current.map((item) =>
+            item.id === response.note.id ? response.note : item,
+          ),
+        )
+      } else {
+        const response = await api.createCalendarNote({
+          date: noteEditor.date,
+          text: values.text,
+          color: values.color,
+        })
+        if (weekDateList.includes(response.note.date)) {
+          setDayNotes((current) => [...current, response.note])
+        }
+      }
+      setNoteEditor(null)
+      calendar.refresh()
+    } catch (error) {
+      setNotice(errorText(error, 'note save failed'))
+    }
+  }
+
+  const deleteDayNote = async () => {
+    if (noteEditor?.kind !== 'edit') return
+    const id = noteEditor.note.id
+    try {
+      await api.deleteCalendarNote(id)
+      setDayNotes((current) => current.filter((item) => item.id !== id))
+      setNoteEditor(null)
+      calendar.refresh()
+    } catch (error) {
+      setNotice(errorText(error, 'note delete failed'))
+    }
+  }
+
+  const dayNotesByDate = useMemo(() => {
+    const map = new Map<string, CalendarDayNote[]>()
+    for (const note of dayNotes) {
+      const existing = map.get(note.date)
+      if (existing) existing.push(note)
+      else map.set(note.date, [note])
+    }
+    return map
+  }, [dayNotes])
+
   const nowDate = new Date(now)
   const nowKey = dateToKey(nowDate)
   const todayIndex = weekDateList.indexOf(nowKey)
@@ -658,7 +725,17 @@ export function Calendar() {
           ref={scrollRef}
           className="scrollbar-stable min-h-0 flex-1 overflow-y-auto"
         >
-          <WeekDaysHeader weekStart={weekStart} />
+          <WeekDaysHeader
+            weekStart={weekStart}
+            dayNotesByDate={dayNotesByDate}
+            isPopoverOpen={noteEditor !== null}
+            onAddNote={(date, anchor) =>
+              setNoteEditor({ kind: 'create', date, anchor })
+            }
+            onEditNote={(note, anchor) =>
+              setNoteEditor({ kind: 'edit', note, anchor })
+            }
+          />
 
           <div
             className="relative z-0"
@@ -884,6 +961,23 @@ export function Calendar() {
           onSave={saveTask}
           onDelete={editor.kind === 'edit' ? deleteTask : undefined}
           onCancel={closeEditor}
+        />
+      )}
+
+      {noteEditor && (
+        <DayNotePopover
+          key={
+            noteEditor.kind === 'edit'
+              ? `edit-${noteEditor.note.id}`
+              : `create-${noteEditor.date}`
+          }
+          mode={noteEditor.kind}
+          date={noteEditor.kind === 'edit' ? noteEditor.note.date : noteEditor.date}
+          initial={noteEditor.kind === 'edit' ? noteEditor.note : null}
+          anchor={noteEditor.anchor}
+          onSave={saveDayNote}
+          onDelete={noteEditor.kind === 'edit' ? deleteDayNote : undefined}
+          onCancel={() => setNoteEditor(null)}
         />
       )}
 

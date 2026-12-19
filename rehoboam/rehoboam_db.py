@@ -14,6 +14,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Dict, Tuple, Optional
@@ -252,6 +253,27 @@ def init_db():
         finally:
             conn.close()
 
+    if user_version <= 4:
+        # v5 — standalone Calendar Day Notes, strictly isolated from tasks/groups.
+        conn = get_db_connection()
+        try:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS calendar_day_notes (
+                    id TEXT PRIMARY KEY,
+                    date TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    color TEXT NOT NULL DEFAULT 'blue',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_calendar_day_notes_date
+                    ON calendar_day_notes(date);
+            """)
+            conn.execute("PRAGMA user_version = 5")
+            conn.commit()
+            user_version = 5
+        finally:
+            conn.close()
+
     ensure_default_groups()
     _INITIALIZED = True
 
@@ -291,6 +313,122 @@ def put_postpone_times(times: Dict[int, str]) -> None:
             [(int(k), str(v)) for k, v in times.items()],
         )
         conn.commit()
+
+
+CALENDAR_DAY_NOTE_COLORS = ("blue", "amber", "emerald", "purple", "rose")
+
+
+def _day_note_dict(row: sqlite3.Row) -> Dict[str, str]:
+    return {
+        "id": str(row["id"]),
+        "date": str(row["date"]),
+        "text": str(row["text"]),
+        "color": str(row["color"]),
+        "created_at": str(row["created_at"]),
+    }
+
+
+def list_calendar_day_notes(
+    date_from: Optional[str] = None, date_to: Optional[str] = None
+) -> List[Dict[str, str]]:
+    """Return calendar day notes ordered by date and creation time."""
+    init_db()
+    clauses: List[str] = []
+    params: List[str] = []
+    if date_from is not None:
+        clauses.append("date >= ?")
+        params.append(date_from)
+    if date_to is not None:
+        clauses.append("date <= ?")
+        params.append(date_to)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            f"SELECT id, date, text, color, created_at FROM calendar_day_notes "
+            f"{where} ORDER BY date ASC, created_at ASC, id ASC",
+            params,
+        ).fetchall()
+    return [_day_note_dict(r) for r in rows]
+
+
+def get_calendar_day_note(note_id: str) -> Optional[Dict[str, str]]:
+    """Return a single calendar day note by id, or None."""
+    init_db()
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT id, date, text, color, created_at FROM calendar_day_notes WHERE id = ?",
+            (note_id,),
+        ).fetchone()
+    return _day_note_dict(row) if row else None
+
+
+def create_calendar_day_note(
+    date_str: str, text: str, color: str = "blue"
+) -> Dict[str, str]:
+    """Create a standalone calendar day note and return it."""
+    init_db()
+    note_id = uuid.uuid4().hex
+    created_at = datetime.now(timezone.utc).isoformat()
+    with get_db_connection() as conn:
+        conn.execute(
+            "INSERT INTO calendar_day_notes (id, date, text, color, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (note_id, date_str, text, color, created_at),
+        )
+        conn.commit()
+    return {
+        "id": note_id,
+        "date": date_str,
+        "text": text,
+        "color": color,
+        "created_at": created_at,
+    }
+
+
+def update_calendar_day_note(
+    note_id: str,
+    *,
+    text: Optional[str] = None,
+    color: Optional[str] = None,
+    date_str: Optional[str] = None,
+) -> Optional[Dict[str, str]]:
+    """Update supplied fields of a calendar day note; returns None if missing."""
+    init_db()
+    assignments: List[str] = []
+    params: List[str] = []
+    if text is not None:
+        assignments.append("text = ?")
+        params.append(text)
+    if color is not None:
+        assignments.append("color = ?")
+        params.append(color)
+    if date_str is not None:
+        assignments.append("date = ?")
+        params.append(date_str)
+    with get_db_connection() as conn:
+        if assignments:
+            params.append(note_id)
+            cur = conn.execute(
+                f"UPDATE calendar_day_notes SET {', '.join(assignments)} WHERE id = ?",
+                params,
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        row = conn.execute(
+            "SELECT id, date, text, color, created_at FROM calendar_day_notes WHERE id = ?",
+            (note_id,),
+        ).fetchone()
+    return _day_note_dict(row) if row else None
+
+
+def delete_calendar_day_note(note_id: str) -> bool:
+    """Delete a calendar day note by id; returns False if missing."""
+    init_db()
+    with get_db_connection() as conn:
+        cur = conn.execute("DELETE FROM calendar_day_notes WHERE id = ?", (note_id,))
+        conn.commit()
+        return cur.rowcount > 0
 
 
 def ensure_default_groups():

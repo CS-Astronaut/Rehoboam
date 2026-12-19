@@ -4,11 +4,13 @@ import {
   MONTH_SHORT,
   WEEKDAYS,
   dateFromKey,
+  dayNoteColorStyle,
   jalaliParts,
   weekDates,
+  type FloatingPoint,
 } from '../../lib/calendar'
 import { dateToKey, shiftDayKey } from '../../lib/format'
-import type { CalendarSchema } from '../../types'
+import type { CalendarDayNote, CalendarSchema } from '../../types'
 
 interface Props {
   weekStart: string
@@ -206,63 +208,163 @@ export function WeekHeader({
   )
 }
 
-export function WeekDaysHeader({ weekStart }: { weekStart: string }) {
+interface WeekDaysHeaderProps {
+  weekStart: string
+  dayNotesByDate: Map<string, CalendarDayNote[]>
+  isPopoverOpen: boolean
+  onAddNote: (date: string, anchor: FloatingPoint) => void
+  onEditNote: (note: CalendarDayNote, anchor: FloatingPoint) => void
+}
+
+export function WeekDaysHeader({
+  weekStart,
+  dayNotesByDate,
+  isPopoverOpen,
+  onAddNote,
+  onEditNote,
+}: WeekDaysHeaderProps) {
   const dates = weekDates(weekStart)
   const todayKey = dateToKey(new Date())
 
   return (
-    <div
-      className={`sticky top-0 z-20 grid ${CALENDAR_GRID_COLS} border-b border-line/70 bg-bg`}
-    >
-      <div className="border-r border-line/70" aria-hidden="true" />
-      {dates.map((key, index) => {
-        const date = dateFromKey(key)
-        const jalali = jalaliParts(date)
-        const isToday = key === todayKey
-        const monthShort = MONTH_SHORT[date.getMonth()]
-        return (
-          <div
-            key={key}
-            title={`${date.getDate()} ${monthShort} · ${jalali.day} ${jalali.month}`}
-            className={`flex flex-col items-center gap-1 border-x border-line/70 px-1 py-2 ${
-              isToday ? 'bg-blue/5' : ''
-            }`}
-          >
-            <span
-              className={`text-[10px] font-semibold tracking-widest ${
-                isToday ? 'text-blue' : 'text-dim'
+    <div className="sticky top-0 z-20 border-b border-line/70 bg-bg">
+      <div className={`grid ${CALENDAR_GRID_COLS} border-b border-line/50`}>
+        <div className="border-r border-line/70" aria-hidden="true" />
+        {dates.map((key, index) => {
+          const date = dateFromKey(key)
+          const jalali = jalaliParts(date)
+          const isToday = key === todayKey
+          const monthShort = MONTH_SHORT[date.getMonth()]
+          return (
+            <div
+              key={key}
+              title={`${date.getDate()} ${monthShort} · ${jalali.day} ${jalali.month}`}
+              className={`flex min-w-0 flex-col items-center gap-1 border-x border-line/70 px-1 py-2 ${
+                isToday ? 'bg-blue/5' : ''
               }`}
             >
-              {WEEKDAYS[index]}
-            </span>
-            <div className="flex h-7 items-center justify-center gap-1">
               <span
-                className={
-                  isToday
-                    ? 'flex h-7 w-7 items-center justify-center rounded-full bg-blue text-xs font-bold tabular-nums text-bg-deep'
-                    : 'text-sm font-semibold tabular-nums text-fg'
-                }
-              >
-                {date.getDate()}
-              </span>
-              <span
-                className={`text-[10px] ${
-                  isToday ? 'font-semibold text-blue' : 'text-dim'
+                className={`text-[10px] font-semibold tracking-widest ${
+                  isToday ? 'text-blue' : 'text-dim'
                 }`}
               >
-                {monthShort}
+                {WEEKDAYS[index]}
+              </span>
+              <div className="flex h-7 items-center justify-center gap-1">
+                <span
+                  className={
+                    isToday
+                      ? 'flex h-7 w-7 items-center justify-center rounded-full bg-blue text-xs font-bold tabular-nums text-bg-deep'
+                      : 'text-sm font-semibold tabular-nums text-fg'
+                  }
+                >
+                  {date.getDate()}
+                </span>
+                <span
+                  className={`text-[10px] ${
+                    isToday ? 'font-semibold text-blue' : 'text-dim'
+                  }`}
+                >
+                  {monthShort}
+                </span>
+              </div>
+              <span
+                className={`text-[10px] leading-none tabular-nums ${
+                  isToday ? 'font-medium text-cyan' : 'text-dim'
+                }`}
+              >
+                {jalali.day} {jalali.month}
               </span>
             </div>
-            <span
-              className={`text-[10px] leading-none tabular-nums ${
-                isToday ? 'font-medium text-cyan' : 'text-dim'
+          )
+        })}
+      </div>
+
+      <div className={`grid ${CALENDAR_GRID_COLS}`}>
+        <div className="flex min-h-[28px] items-center justify-end border-r border-line/70 pr-2">
+          <span className="text-[9px] font-medium tracking-wider text-dim/60 uppercase select-none">
+            notes
+          </span>
+        </div>
+        {dates.map((key) => {
+          const isToday = key === todayKey
+          const notes = dayNotesByDate.get(key) ?? []
+          return (
+            <div
+              key={key}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                onAddNote(key, { x: rect.left - 6, y: rect.bottom })
+              }}
+              className={`group relative min-h-[28px] min-w-0 cursor-pointer overflow-hidden border-x border-line/70 px-1 py-[3px] transition-colors hover:bg-panel/35 ${
+                isToday ? 'bg-blue/5' : ''
               }`}
             >
-              {jalali.day} {jalali.month}
-            </span>
-          </div>
-        )
-      })}
+              {notes.length === 0 ? (
+                <button
+                  type="button"
+                  aria-label={`Add note for ${key}`}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    const cell = event.currentTarget.parentElement
+                    const rect = (
+                      cell ?? event.currentTarget
+                    ).getBoundingClientRect()
+                    onAddNote(key, { x: rect.left - 6, y: rect.bottom })
+                  }}
+                  className="flex h-[22px] w-full items-center justify-center rounded text-[11px] leading-none text-dim/70 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                >
+                  +
+                </button>
+              ) : (
+                <div className="flex min-w-0 items-start gap-1">
+                  <div className="no-scrollbar flex max-h-[88px] min-w-0 flex-1 flex-col gap-1 overflow-y-auto">
+                    {notes.map((note) => {
+                      const style = dayNoteColorStyle(note.color)
+                      return (
+                        <button
+                          key={note.id}
+                          type="button"
+                          dir="auto"
+                          title={isPopoverOpen ? undefined : note.text}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            const rect =
+                              event.currentTarget.getBoundingClientRect()
+                            onEditNote(note, {
+                              x: rect.left - 6,
+                              y: rect.bottom,
+                            })
+                          }}
+                          className={`w-full min-w-0 truncate rounded-md border px-2 py-0.5 text-left text-xs font-medium transition-colors ${style.pillClass}`}
+                        >
+                          {note.text}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    title="Add day note"
+                    aria-label={`Add note for ${key}`}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      const cell = event.currentTarget.closest('.group')
+                      const rect = (
+                        cell ?? event.currentTarget
+                      ).getBoundingClientRect()
+                      onAddNote(key, { x: rect.left - 6, y: rect.bottom })
+                    }}
+                    className="flex h-[22px] w-4 shrink-0 items-center justify-center rounded text-[11px] leading-none text-dim opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-panel-hover hover:text-fg"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

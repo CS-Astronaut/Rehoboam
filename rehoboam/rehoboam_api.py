@@ -970,6 +970,18 @@ class CalendarTimerUpdate(BaseModel):
     color: Optional[str] = None
 
 
+class CalendarDayNoteCreate(BaseModel):
+    date: str
+    text: str
+    color: str = "blue"
+
+
+class CalendarDayNoteUpdate(BaseModel):
+    date: Optional[str] = None
+    text: Optional[str] = None
+    color: Optional[str] = None
+
+
 def _calendar_default() -> dict[str, Any]:
     return {
         "blocks": [],
@@ -1200,6 +1212,27 @@ def _calendar_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_DAY_NOTE_COLORS = set(rehoboam_db.CALENDAR_DAY_NOTE_COLORS)
+
+
+def _day_note_text(value: Any) -> str:
+    if value is None:
+        raise HTTPException(status_code=422, detail="note text must not be empty")
+    text = str(value).strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="note text must not be empty")
+    return text
+
+
+def _day_note_color(value: Any) -> str:
+    if value is None:
+        raise HTTPException(status_code=422, detail="invalid note color: None")
+    color = str(value).strip().lower()
+    if color not in _DAY_NOTE_COLORS:
+        raise HTTPException(status_code=422, detail=f"invalid note color: {value!r}")
+    return color
+
+
 def _validate_iso_datetime(value: Any) -> str:
     raw = str(value or "").strip()
     if not raw:
@@ -1411,8 +1444,12 @@ def get_calendar(
             _save_calendar(data)
         blocks = _calendar_blocks_in_range(data["blocks"], begin, end)
         _annotate_calendar_done(blocks)
+    day_notes = rehoboam_db.list_calendar_day_notes(
+        begin.isoformat(), end.isoformat()
+    )
     return {
         "blocks": blocks,
+        "day_notes": day_notes,
         "schemas": data["schemas"],
         "timers": data["timers"],
         "quote": data["quote"],
@@ -1779,6 +1816,60 @@ def delete_calendar_timer(timer_id: str) -> dict:
             )
         _save_calendar(data)
     return {"ok": True, "deleted": timer_id}
+
+
+@app.get("/api/calendar/notes")
+def list_calendar_notes(
+    frm: Optional[date] = Query(default=None, alias="from"),
+    to: Optional[date] = Query(default=None, alias="to"),
+) -> dict:
+    notes = rehoboam_db.list_calendar_day_notes(
+        frm.isoformat() if frm else None,
+        to.isoformat() if to else None,
+    )
+    return {"notes": notes}
+
+
+@app.post("/api/calendar/notes")
+def create_calendar_note(body: CalendarDayNoteCreate) -> dict:
+    note_day = _require_calendar_date(body.date).isoformat()
+    text = _day_note_text(body.text)
+    color = _day_note_color(body.color)
+    note = rehoboam_db.create_calendar_day_note(note_day, text, color)
+    return {"note": note}
+
+
+@app.patch("/api/calendar/notes/{note_id}")
+@app.put("/api/calendar/notes/{note_id}")
+def update_calendar_note(note_id: str, body: CalendarDayNoteUpdate) -> dict:
+    fields = body.model_dump(exclude_unset=True)
+    next_date = (
+        _require_calendar_date(fields["date"]).isoformat()
+        if "date" in fields
+        else None
+    )
+    next_text = _day_note_text(fields["text"]) if "text" in fields else None
+    next_color = _day_note_color(fields["color"]) if "color" in fields else None
+    note = rehoboam_db.update_calendar_day_note(
+        note_id,
+        text=next_text,
+        color=next_color,
+        date_str=next_date,
+    )
+    if note is None:
+        raise HTTPException(
+            status_code=404, detail=f"calendar day note {note_id} not found"
+        )
+    return {"note": note}
+
+
+@app.delete("/api/calendar/notes/{note_id}")
+def delete_calendar_note(note_id: str) -> dict:
+    if not rehoboam_db.delete_calendar_day_note(note_id):
+        raise HTTPException(
+            status_code=404, detail=f"calendar day note {note_id} not found"
+        )
+    return {"ok": True, "deleted": note_id}
 
 
 # ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 import { dateToKey, shiftDayKey } from './format'
-import type { CalendarBlock } from '../types'
+import type { CalendarBlock, CalendarDayNoteColor } from '../types'
 
 export const HOUR_HEIGHT = 64
 export const CALENDAR_GUTTER_PX = 56
@@ -46,6 +46,50 @@ export const TIMER_COLORS = [
   { label: 'Violet', value: '#bb9af7' },
   { label: 'Amber', value: '#e0af68' },
 ] as const
+
+export const DAY_NOTE_COLORS: ReadonlyArray<{
+  key: CalendarDayNoteColor
+  label: string
+  dot: string
+  pillClass: string
+}> = [
+  {
+    key: 'blue',
+    label: 'Blue',
+    dot: '#7aa2f7',
+    pillClass: 'border-blue/35 bg-blue/15 text-blue hover:bg-blue/25',
+  },
+  {
+    key: 'amber',
+    label: 'Amber',
+    dot: '#e0af68',
+    pillClass: 'border-yellow/35 bg-yellow/15 text-yellow hover:bg-yellow/25',
+  },
+  {
+    key: 'emerald',
+    label: 'Emerald',
+    dot: '#9ece6a',
+    pillClass: 'border-green/35 bg-green/15 text-green hover:bg-green/25',
+  },
+  {
+    key: 'purple',
+    label: 'Purple',
+    dot: '#bb9af7',
+    pillClass: 'border-purple/35 bg-purple/15 text-purple hover:bg-purple/25',
+  },
+  {
+    key: 'rose',
+    label: 'Rose',
+    dot: '#f7768e',
+    pillClass: 'border-red/35 bg-red/15 text-red hover:bg-red/25',
+  },
+]
+
+export function dayNoteColorStyle(color: string) {
+  return (
+    DAY_NOTE_COLORS.find((item) => item.key === color) ?? DAY_NOTE_COLORS[0]
+  )
+}
 
 // ---------------------------------------------------------------------------
 // dates & weeks

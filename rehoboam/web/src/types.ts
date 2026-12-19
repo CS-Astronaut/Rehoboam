@@ -144,8 +144,37 @@ export interface CalendarTimer {
   color: string
 }
 
+export type CalendarDayNoteColor =
+  | 'blue'
+  | 'amber'
+  | 'emerald'
+  | 'purple'
+  | 'rose'
+
+export interface CalendarDayNote {
+  id: string
+  /** local calendar date, 'YYYY-MM-DD' */
+  date: string
+  text: string
+  color: CalendarDayNoteColor
+  created_at: string
+}
+
+export interface CalendarDayNoteInput {
+  date: string
+  text: string
+  color: CalendarDayNoteColor
+}
+
+export interface CalendarDayNoteUpdateInput {
+  date?: string
+  text?: string
+  color?: CalendarDayNoteColor
+}
+
 export interface CalendarData {
   blocks: CalendarBlock[]
+  day_notes?: CalendarDayNote[]
   schemas: CalendarSchema[]
   timers: CalendarTimer[]
   quote: string
