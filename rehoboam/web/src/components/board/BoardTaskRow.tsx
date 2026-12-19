@@ -120,10 +120,10 @@ export function BoardTaskRow({
 
       {!editing && (
         <div
-          className={`shrink-0 items-center gap-1 ${
+          className={`flex shrink-0 items-center gap-1 ${
             isActive
-              ? 'flex'
-              : 'hidden group-hover:flex group-focus-within:flex'
+              ? ''
+              : 'pointer-events-none opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100'
           }`}
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
@@ -259,7 +259,7 @@ function InlineTitleEditor({
       }}
       onBlur={commit}
       aria-label="Edit task title"
-      className="w-full rounded border border-blue/60 bg-bg-deep px-2 py-0.5 text-xs text-fg focus:outline-none"
+      className="h-6 w-full rounded border border-blue/60 bg-bg-deep px-2 text-xs text-fg focus:outline-none"
     />
   )
 }
